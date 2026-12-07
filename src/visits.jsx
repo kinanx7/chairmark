@@ -79,7 +79,7 @@ function CheckIn({ code, chair, chairError, data, call, refresh, notify }) {
     </div>
     {chair?.available && !sentId && <div className="checkin-actions">
       <Button onClick={() => request('visit')} disabled={busy}><Check size={17} />{t('Check in')}</Button>
-      {available >= target && <Button variant="secondary" onClick={() => request('reward')} disabled={busy}><Gift size={17} />{t('Use free haircut')}</Button>}
+      {available >= target && <Button variant="reward" onClick={() => request('reward')} disabled={busy}><Gift size={17} />{t('Use free haircut')}</Button>}
     </div>}
   </section>;
 }
