@@ -230,24 +230,38 @@ tbody tr:not(.detail-row):hover { background: #fcf8f3; }
 .modal-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; }
 .modal-body > p { margin-bottom: 13px; }
 .modal-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
-.qr-image { display: block; width: min(100%, 220px); height: auto; aspect-ratio: 1; margin: 4px auto; }
+.qr-image { display: block; width: 100%; height: auto; aspect-ratio: 1; }
 .qr-link { margin-bottom: 10px; }
 .qr-actions { justify-content: start; }
 .qr-site { display: grid; gap: 5px; margin: 0 0 10px; font-size: .9rem; font-weight: 730; }
 .qr-site .qr-link { margin-bottom: 0; }
 .qr-site small { font-weight: 500; }
 .chair-sign {
-  width: min(100%, 340px); padding: 18px 16px 14px; margin: 14px auto;
-  text-align: center; color: #2b1f17; background: #fff;
-  border: 1px solid #dfc9b8; border-top: 5px solid var(--orange); border-radius: 14px;
+  --sign-gutter: clamp(12px, 4vw, 22px);
+  width: min(100%, 390px); margin: 14px auto; overflow: hidden;
+  color: #2b1f17; background: #fff; border: 1px solid #dfc9b8; border-radius: 12px;
 }
-.chair-sign .brand { justify-content: center; }
-.chair-sign h3 { margin-top: 13px; font-size: 1.52rem; font-weight: 850; }
-.chair-sign dl { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 6px 0 10px; }
-.chair-sign dl > div { min-width: 0; background: #fff3ea; border: 1px solid #ecdbcf; border-radius: 8px; padding: 5px; }
-.chair-sign dt { color: #8d3a1c; font-size: .78rem; font-weight: 750; }
-.chair-sign dd { margin: 2px 0 0; font-weight: 800; overflow-wrap: anywhere; }
-.chair-sign > p { color: #615249; font-size: .85rem; }
+.chair-sign-header {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 12px var(--sign-gutter); background: #fff3e8;
+  border-block-start: 5px solid var(--orange); border-block-end: 1px solid #ead6c5;
+}
+.chair-sign-header .brand { flex: none; }
+.chair-sign-chair { min-width: 0; margin: 0; padding-inline-start: 10px; border-inline-start: 1px solid #e4c9b5; }
+.chair-sign-chair dt { color: #813910; font-size: .75rem; font-weight: 750; }
+.chair-sign-chair dd { margin: 1px 0 0; font-size: 1.05rem; font-weight: 850; line-height: 1.2; overflow-wrap: anywhere; }
+.chair-sign-main { display: grid; align-content: center; justify-items: center; padding: 17px var(--sign-gutter) 19px; text-align: center; }
+.chair-sign-barber { max-width: 100%; color: #813910; font-weight: 760; overflow-wrap: anywhere; }
+.chair-sign-main h3 { margin: 3px 0 0; font-family: var(--heading); font-size: clamp(1.5rem, 5vw, 2rem); font-weight: 850; line-height: 1.16; text-wrap: balance; }
+.chair-sign-qr { position: relative; width: min(100%, 252px); margin: 13px auto 0; padding: 8px; background: #fff; border: 1px solid #ead6c5; }
+.chair-sign-qr::before, .chair-sign-qr::after { content: ''; position: absolute; width: 19px; height: 19px; border: 0 solid var(--orange); pointer-events: none; }
+.chair-sign-qr::before { inset-block-start: -1px; inset-inline-start: -1px; border-block-start-width: 3px; border-inline-start-width: 3px; }
+.chair-sign-qr::after { inset-block-end: -1px; inset-inline-end: -1px; border-block-end-width: 3px; border-inline-end-width: 3px; }
+.chair-sign-footer {
+  display: flex; align-items: center; justify-content: center; gap: 9px; padding: 11px var(--sign-gutter);
+  background: #fff8f0; border-block-start: 1px solid #ead6c5; color: #63412e; font-size: .86rem;
+}
+.chair-sign-footer svg { flex: none; color: #ad451e; }
 .camera-preview { position: relative; overflow: hidden; background: #25201c; border-radius: 10px; margin-bottom: 13px; }
 .camera-preview video { display: block; width: 100%; max-height: 48vh; object-fit: cover; }
 .camera-preview span { position: absolute; width: min(62%, 220px); aspect-ratio: 1; border: 2px solid #fff; border-radius: 14px; top: 50%; left: 50%; transform: translate(-50%, -50%); pointer-events: none; }
@@ -363,18 +377,36 @@ tbody tr:not(.detail-row):hover { background: #fcf8f3; }
   .auth-photo { display: none; }
 }
 
+@page chair-sign-sheet { size: portrait; margin: 0; }
+
 @media print {
-  body:has(.chair-qr-dialog[open]) { background: #fff; }
+  :is(html, body):has(.chair-qr-dialog[open]) { background: #fff; }
   body:has(.chair-qr-dialog[open]) .shell { display: block; min-height: 0; }
   body:has(.chair-qr-dialog[open]) .shell > :not(.chair-qr-dialog),
   .chair-qr-dialog .modal-body > :not(.qr-content),
   .chair-qr-dialog .qr-content > :not(.chair-sign) { display: none !important; }
   .chair-qr-dialog[open] {
-    display: block; position: static; inset: auto; margin: 0; width: 100%; max-width: none; max-height: none;
+    page: chair-sign-sheet; display: block; position: static; inset: auto; margin: 0; width: 100%; max-width: none; max-height: none;
     overflow: visible; border: 0; box-shadow: none; background: transparent;
   }
   .chair-qr-dialog::backdrop { display: none; }
   .chair-qr-dialog .modal-body { padding: 0; }
-  .chair-sign { width: 90mm; max-width: 100%; margin: 5mm auto; padding: 5mm; break-inside: avoid; print-color-adjust: exact; }
-  .chair-sign .qr-image { width: 55mm; }
+  .chair-sign {
+    --sign-gutter: 10mm;
+    display: flex; flex-direction: column; width: 148mm; max-width: calc(100% - 16mm); min-height: 210mm;
+    margin: 12mm auto 0; border-radius: 0; break-inside: avoid; print-color-adjust: exact;
+  }
+  .chair-sign-header { padding-block: 6mm; border-block-start-width: 2mm; }
+  .chair-sign-header .brand { font-size: 21pt; }
+  .chair-sign-header .brand-mark { width: 13mm; height: 13mm; }
+  .chair-sign-header .brand small { font-size: 8pt; }
+  .chair-sign-chair { padding-inline-start: 4mm; max-width: 45%; }
+  .chair-sign-chair dt { font-size: 10pt; }
+  .chair-sign-chair dd { font-size: 16pt; }
+  .chair-sign-main { flex: 1; padding-block: 7mm; }
+  .chair-sign-barber { font-size: 16pt; }
+  .chair-sign-main h3 { font-size: 28pt; }
+  .chair-sign-qr { width: min(100%, 86mm); margin-block-start: 6mm; padding: 3mm; }
+  .chair-sign-qr::before, .chair-sign-qr::after { width: 7mm; height: 7mm; }
+  .chair-sign-footer { gap: 4mm; padding-block: 6mm; font-size: 11pt; }
 }

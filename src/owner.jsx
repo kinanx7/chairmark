@@ -1,5 +1,5 @@
 import React, { Fragment, useEffect, useState } from 'react';
-import { Armchair, CalendarDays, Check, ChevronDown, ChevronRight, CirclePause, ClipboardCheck, Copy, Download, ExternalLink, Gift, Pencil, Plus, Printer, QrCode, Scissors, Search, Store, Trash2, UserRound } from 'lucide-react';
+import { Armchair, CalendarDays, Camera, Check, ChevronDown, ChevronRight, CirclePause, ClipboardCheck, Copy, Download, ExternalLink, Gift, Pencil, Plus, Printer, QrCode, Scissors, Search, Store, Trash2, UserRound } from 'lucide-react';
 import QRCode from 'qrcode';
 import { chairLink, formatDate, normalizePhone } from './model';
 import { Brand, Button, Feedback, Modal, PhoneInput } from './ui';
@@ -256,11 +256,21 @@ function ChairQr({ shop, chair, notify }) {
       {!site && <small className="muted">{t('Add your published URL before printing signs for customers.')}</small>}
     </label>}
     {image && <section className="chair-sign" aria-label={t('Printable chair sign')}>
-      <Brand />
-      <h3>{t('Scan to check in')}</h3>
-      <img className="qr-image" src={image} alt={t('Check-in QR code for {chair} at {shop}', { chair: chair.name, shop: shop.name })} />
-      <dl><div><dt>{t('Barber')}</dt><dd><bdi>{shop.name}</bdi></dd></div><div><dt>{t('Chair')}</dt><dd><bdi>{chair.name}</bdi></dd></div></dl>
-      <p>{t('Scan with your phone camera and request your visit.')}</p>
+      <header className="chair-sign-header">
+        <Brand />
+        <dl className="chair-sign-chair"><div><dt>{t('Chair')}</dt><dd><bdi>{chair.name}</bdi></dd></div></dl>
+      </header>
+      <div className="chair-sign-main">
+        <p className="chair-sign-barber"><bdi>{shop.name}</bdi></p>
+        <h3>{t('Scan to check in')}</h3>
+        <div className="chair-sign-qr">
+          <img className="qr-image" src={image} alt={t('Check-in QR code for {chair} at {shop}', { chair: chair.name, shop: shop.name })} />
+        </div>
+      </div>
+      <footer className="chair-sign-footer">
+        <Camera size={19} aria-hidden="true" />
+        <p>{t('Scan with your phone camera and request your visit.')}</p>
+      </footer>
     </section>}
     <Feedback error>{link ? error : 'Enter your published HTTPS website URL.'}</Feedback>
     {link && <input aria-label={t('Chair check-in link')} className="qr-link" dir="ltr" readOnly value={link} onFocus={(event) => event.target.select()} />}
