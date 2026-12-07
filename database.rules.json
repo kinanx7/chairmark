@@ -1,0 +1,11 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "shops": {
+      "$barberId": {
+        "visits": { ".indexOn": ["customerTimeline", "chairTimeline"] }
+      }
+    }
+  }
+}

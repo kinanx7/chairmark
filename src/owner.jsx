@@ -1,0 +1,352 @@
+import React, { Fragment, useEffect, useState } from 'react';
+import { Armchair, CalendarDays, Check, ChevronDown, ChevronRight, CirclePause, ClipboardCheck, Copy, Download, ExternalLink, Gift, Pencil, Plus, Printer, QrCode, Scissors, Search, Store, Trash2, UserRound } from 'lucide-react';
+import QRCode from 'qrcode';
+import { chairLink, formatDate, normalizePhone } from './model';
+import { Brand, Button, Feedback, Modal, PhoneInput } from './ui';
+import { useI18n } from './i18n';
+
+const statuses = {
+  active: { label: 'Active', className: 'green' },
+  partial: { label: 'Setup needed', className: 'amber' },
+  partiallySuspended: { label: 'Some chairs suspended', className: 'amber' },
+  suspended: { label: 'Suspended', className: 'red' },
+  empty: { label: 'No chairs', className: 'neutral' },
+};
+
+function barberStatus(chairs) {
+  if (!chairs.length) return statuses.empty;
+  const suspended = chairs.filter((chair) => chair.suspendedAt).length;
+  if (suspended === chairs.length) return statuses.suspended;
+  if (suspended) return statuses.partiallySuspended;
+  return chairs.every((chair) => chair.managerPhone || chair.managerEmail) ? statuses.active : statuses.partial;
+}
+
+function Metric({ icon: Icon, label, value, detail }) {
+  const { t, number } = useI18n();
+  return <article className="metric"><span className="metric-icon"><Icon size={21} /></span><div>
+    <p>{t(label)}</p><strong>{number(value)}</strong><small>{detail}</small>
+  </div></article>;
+}
+
+function LoyaltyCard({ threshold, onEdit }) {
+  const { t, number } = useI18n();
+  return <aside className="loyalty-card" aria-label={t('Loyalty program')}>
+    <span className="metric-icon"><Gift size={21} /></span>
+    <h2>{t('Default reward target')}</h2>
+    <p>{t('New chairs start with this target. Set a different target on any chair.')}</p>
+    <div className="loyalty-preview"><strong>{number(threshold)}</strong><span>{t('visits per reward')}</span></div>
+    <Button variant="secondary" onClick={onEdit}><Pencil size={15} />{t('Edit reward rule')}</Button>
+  </aside>;
+}
+
+function ChairRow({ shop, chair, now, open, call, refresh, notify }) {
+  const { t, number, locale } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const daysLeft = Math.max(0, Math.ceil(((chair.paidUntil ?? 0) - now) / 86_400_000));
+  const suspended = Boolean(chair.suspendedAt);
+  const paid = daysLeft > 0 && !suspended;
+
+  async function markPaid() {
+    setBusy(true);
+    setError('');
+    try {
+      await call('payChairSubscription', { barberId: shop.id, chairId: chair.id });
+      notify('Chair subscription renewed for 30 days.');
+      try { await refresh(); } catch { notify('Saved. Refresh the page to see the update.'); }
+    } catch (cause) { setError(cause.message); }
+    finally { setBusy(false); }
+  }
+
+  const payLabel = t('Record 30-day payment for {name}', { name: chair.name });
+  const expiry = chair.paidUntil ? formatDate(chair.paidUntil, locale) : null;
+  return <div className="chair-row" role="group" aria-label={chair.name}>
+    <div className="chair-row-info">
+      <span className="chair-icon"><Armchair size={19} /></span>
+      <div className="chair-details"><strong><bdi>{chair.name}</bdi></strong><small>{chair.managerName ? <><bdi>{chair.managerName}</bdi> · <bdi dir="ltr">{chair.managerEmail || chair.managerPhone}</bdi></> : t('No manager assigned')}</small></div>
+      {suspended && <span className="status-pill red"><i />{t('Suspended')}</span>}
+      <span className="chair-reward"><Gift size={15} />{t(chair.visitsPerReward === 1 ? '{count} visit per reward' : '{count} visits per reward', {
+        count: number(chair.visitsPerReward),
+      })}</span>
+    </div>
+    <div className="chair-row-actions">
+      <div className="chair-buttons">
+        <Button variant={paid ? 'paid' : 'danger'} disabled={busy} title={payLabel} onClick={markPaid}>
+          {paid ? <Check size={16} /> : <CalendarDays size={16} />}{t(busy ? 'Saving…' : paid ? 'Paid' : 'Awaiting payment')}
+        </Button>
+        <Button variant="secondary" disabled={busy} onClick={() => open({ type: 'subscription', shop, chair })}>{t('Set days')}</Button>
+        {paid && <small className="subscription-expiry" title={t('Expires {date}', { date: expiry })}>
+          {t(daysLeft === 1 ? '{count} day left' : '{count} days left', { count: number(daysLeft) })}
+        </small>}
+        {!suspended && <Button variant="danger-quiet" disabled={busy} onClick={() => open({ type: 'suspend', shop, chair })}>
+          <CirclePause size={16} />{t('Suspend')}
+        </Button>}
+      </div>
+      <div className="chair-buttons">
+        <Button variant="quiet" onClick={() => open({ type: 'chair', shop, chair })}><UserRound size={16} />{t('Edit chair')}</Button>
+        <Button variant="secondary" onClick={() => open({ type: 'qr', shop, chair })}><QrCode size={16} />{t('QR code')}</Button>
+        <Button variant="danger-quiet" onClick={() => open({ type: 'delete-chair', shop, chair })}><Trash2 size={16} />{t('Delete chair')}</Button>
+      </div>
+    </div>
+    <Feedback error>{error}</Feedback>
+  </div>;
+}
+
+function Directory({ barbers, threshold, open, full, call, refresh, notify }) {
+  const { t, number } = useI18n();
+  const [query, setQuery] = useState('');
+  const [expanded, setExpanded] = useState(null);
+  const [, tickClock] = useState(0);
+  const now = Date.now();
+  const filtered = barbers.filter((shop) => `${shop.name} ${shop.area}`.toLowerCase().includes(query.trim().toLowerCase()));
+  useEffect(() => {
+    const timer = setInterval(() => tickClock((tick) => tick + 1), 5000);
+    return () => clearInterval(timer);
+  }, []);
+  return <section className="directory panel" aria-labelledby="directory-heading">
+    <div className="section-head">
+      <div><h2 id="directory-heading">{t(full ? 'Barber directory' : 'Barbers & chairs')}</h2><p>{t('Manage your locations, chairs, and managers.')}</p></div>
+      <div className="directory-actions">
+        <label className="search"><Search size={17} /><input type="search" aria-label={t('Search barbers')} placeholder={t('Search barbers')} value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+        <Button onClick={() => open({ type: 'barber' })}><Plus size={18} />{t('Add barber')}</Button>
+      </div>
+    </div>
+    <div className="directory-scroll">
+      <table>
+        <thead><tr><th scope="col">{t('Barber')}</th><th scope="col">{t('Chairs')}</th><th scope="col">{t('Status')}</th><th scope="col"><span className="sr-only">{t('Actions')}</span></th></tr></thead>
+        <tbody>
+          {filtered.map((shop, index) => {
+            const status = barberStatus(shop.chairs);
+            const show = expanded === shop.id;
+            return <Fragment key={shop.id}>
+              <tr className={show ? 'expanded' : ''}>
+                <th scope="row"><button type="button" className="shop-button" aria-expanded={show} onClick={() => setExpanded(show ? null : shop.id)}>
+                  <span className={`shop-icon tint-${index % 3}`}><Scissors size={18} /></span>
+                  <span><strong><bdi>{shop.name}</bdi></strong>{shop.area && <small><bdi>{shop.area}</bdi></small>}</span>
+                </button></th>
+                <td><span className="chair-count"><Armchair size={16} />{number(shop.chairs.length)}</span></td>
+                <td><span className={`status-pill ${status.className}`}><i />{t(status.label)}</span></td>
+                <td><button className="icon-button row-arrow" aria-label={t(show ? 'Hide chairs for {name}' : 'Show chairs for {name}', { name: shop.name })} aria-expanded={show} type="button" onClick={() => setExpanded(show ? null : shop.id)}>
+                  {show ? <ChevronDown size={19} /> : <ChevronRight size={19} />}</button></td>
+              </tr>
+              {show && <tr className="detail-row"><td colSpan={4}>
+                <div className="chair-list">
+                  <div className="chair-list-heading"><strong>{t('Chairs at {name}', { name: shop.name })}</strong>
+                    <div className="chair-buttons">
+                      <Button variant="secondary" onClick={() => open({ type: 'chair', shop, threshold })}><Plus size={16} />{t('Add chair')}</Button>
+                      <Button variant="danger-quiet" onClick={() => open({ type: 'delete-barber', shop })}><Trash2 size={16} />{t('Delete barber')}</Button>
+                    </div>
+                  </div>
+                  {shop.chairs.length ? shop.chairs.map((chair) => <ChairRow key={chair.id} shop={shop} chair={chair} now={now}
+                    open={open} call={call} refresh={refresh} notify={notify} />) : <p className="muted">{t('Add the first chair to create a check-in QR code.')}</p>}
+                </div>
+              </td></tr>}
+            </Fragment>;
+          })}
+          {!filtered.length && <tr><td colSpan={4} className="empty-state">{t(query ? 'No barbers match your search.' : 'Add your first barber to get started.')}</td></tr>}
+        </tbody>
+      </table>
+    </div>
+  </section>;
+}
+
+function LoyaltySettings({ data, call, refresh, notify }) {
+  const { t } = useI18n();
+  const [input, setInput] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function submit(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await call('updateLoyalty', { threshold: Number(input ?? data.threshold) });
+      await refresh();
+      setInput(null);
+      notify('Loyalty rule saved.');
+    } catch (cause) { setError(cause.message); }
+    finally { setBusy(false); }
+  }
+
+  return <section className="panel settings-panel">
+    <span className="metric-icon"><Gift size={22} /></span>
+    <h2>{t('Default reward target')}</h2>
+    <p className="muted">{t('New chairs start with this target. Set a different target on any chair.')}</p>
+    <form className="stack-form" onSubmit={submit}>
+      <label>{t('Confirmed visits per reward')}<input type="number" inputMode="numeric" min="1" max="100" step="1" required value={input ?? data.threshold} onChange={(event) => setInput(event.target.value)} /></label>
+      <Feedback error>{error}</Feedback>
+      <Button type="submit" disabled={busy}>{t(busy ? 'Saving…' : 'Save loyalty rule')}</Button>
+    </form>
+  </section>;
+}
+
+export function Owner({ data, screen, setScreen, open, date, call, refresh, notify }) {
+  const { t, number } = useI18n();
+  const chairCount = data.barbers.reduce((total, barber) => total + barber.chairs.length, 0);
+  const assigned = data.barbers.reduce((total, barber) => total + barber.chairs.filter((chair) => chair.managerPhone || chair.managerEmail).length, 0);
+  if (screen === 'loyalty') return <>
+    <div className="page-heading"><div><h1>{t('Loyalty settings')}</h1><p>{t('Set the reward target used when you add a chair.')}</p></div></div>
+    <LoyaltySettings data={data} call={call} refresh={refresh} notify={notify} />
+  </>;
+  if (screen === 'barbers') return <>
+    <div className="page-heading"><div><h1>{t('Barbers & chairs')}</h1><p>{t('Add barbers, assign chair managers, and generate check-in QR codes.')}</p></div></div>
+    <Directory barbers={data.barbers} threshold={data.threshold} open={open} full call={call} refresh={refresh} notify={notify} />
+  </>;
+  return <>
+    <div className="page-heading overview-heading"><div><h1>{t('Good to see you, {name}.', { name: data.name })}</h1><p>{t('Here’s what’s happening across your barber network.')}</p></div><span className="date overview-date"><CalendarDays size={16} /> {date}</span></div>
+    <section className="hero" aria-label={t('Your barber network')}>
+      <div className="hero-content"><span className="hero-kicker"><span />{t('LOYALTY DASHBOARD')}</span>
+        <h2>{t('Your barber network,')}<br /><em>{t('in one place.')}</em></h2>
+        <p>{t('Manage chairs, review activity, and keep customers coming back.')}</p>
+        <Button variant="hero-button" onClick={() => setScreen('barbers')}><Store size={17} />{t('Manage barbers')}</Button>
+      </div>
+    </section>
+    <div className="metrics" aria-label={t('Network activity')}>
+      <Metric icon={Store} label="Barbers" value={data.barbers.length} detail={t('In your network')} />
+      <Metric icon={Armchair} label="Chairs" value={chairCount} detail={t(assigned === 1 ? '{count} with a manager' : '{count} with managers', { count: number(assigned) })} />
+      <Metric icon={ClipboardCheck} label="Confirmed visits" value={data.approved} detail={t(data.pending === 1 ? '{count} request awaiting approval' : '{count} requests awaiting approval', { count: number(data.pending) })} />
+    </div>
+    <div className="overview-grid"><Directory barbers={data.barbers} threshold={data.threshold} open={open} call={call} refresh={refresh} notify={notify} />
+      <LoyaltyCard threshold={data.threshold} onEdit={() => setScreen('loyalty')} />
+    </div>
+  </>;
+}
+
+function qrLink(code, site) {
+  if (!site.trim()) return chairLink(code);
+  try {
+    const base = new URL(site.trim());
+    return base.protocol === 'https:' && !base.username && !base.password ? chairLink(code, base) : null;
+  } catch { return null; }
+}
+
+function ChairQr({ shop, chair, notify }) {
+  const { t } = useI18n();
+  const local = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
+  const [site, setSite] = useState(() => local ? localStorage.getItem('chairmark-public-site') ?? '' : '');
+  const link = qrLink(chair.code, site);
+  const [codeImage, setCodeImage] = useState(null);
+  const [error, setError] = useState('');
+  const image = codeImage?.link === link ? codeImage.image : '';
+  useEffect(() => {
+    if (!link) return undefined;
+    let active = true;
+    QRCode.toDataURL(link, { width: 960, margin: 4, errorCorrectionLevel: 'M' })
+      .then((dataUrl) => { if (active) setCodeImage({ link, image: dataUrl }); })
+      .catch((cause) => { if (active) setError(cause.message); });
+    return () => { active = false; };
+  }, [link]);
+
+  async function copy() {
+    try { await navigator.clipboard.writeText(link); notify('Chair link copied.'); }
+    catch { setError('Select and copy the link below.'); }
+  }
+
+  return <div className="qr-content">
+    {chair.suspendedAt ? <Feedback error>Check-ins are paused at this chair.</Feedback> :
+      !chair.managerPhone && !chair.managerEmail && <Feedback>Assign a manager before customers can check in.</Feedback>}
+    {local && <label className="qr-site">{t('Published website URL')}
+      <input type="url" className="qr-link" dir="ltr" placeholder="https://your-name.github.io/your-repo/" value={site} onChange={(event) => {
+        const value = event.target.value;
+        setSite(value);
+        setError('');
+        if (!value || qrLink(chair.code, value)) localStorage.setItem('chairmark-public-site', value);
+      }} />
+      {!site && <small className="muted">{t('Add your published URL before printing signs for customers.')}</small>}
+    </label>}
+    {image && <section className="chair-sign" aria-label={t('Printable chair sign')}>
+      <Brand />
+      <h3>{t('Scan to check in')}</h3>
+      <img className="qr-image" src={image} alt={t('Check-in QR code for {chair} at {shop}', { chair: chair.name, shop: shop.name })} />
+      <dl><div><dt>{t('Barber')}</dt><dd><bdi>{shop.name}</bdi></dd></div><div><dt>{t('Chair')}</dt><dd><bdi>{chair.name}</bdi></dd></div></dl>
+      <p>{t('Scan with your phone camera and request your visit.')}</p>
+    </section>}
+    <Feedback error>{link ? error : 'Enter your published HTTPS website URL.'}</Feedback>
+    {link && <input aria-label={t('Chair check-in link')} className="qr-link" dir="ltr" readOnly value={link} onFocus={(event) => event.target.select()} />}
+    <div className="modal-actions qr-actions">
+      <Button variant="secondary" onClick={copy} disabled={!link}><Copy size={16} />{t('Copy link')}</Button>
+      {image && <><Button onClick={() => window.print()}><Printer size={16} />{t('Print chair sign')}</Button><a className="button secondary" href={image} download={`chairmark-${chair.id}.png`}><Download size={16} />{t('Download QR')}</a></>}
+      {link && <a className="button quiet" href={link} target="_blank" rel="noreferrer"><ExternalLink size={16} />{t('Open check-in')}</a>}
+    </div>
+  </div>;
+}
+
+export function OwnerDialog({ dialog, close, call, refresh, notify }) {
+  const { t } = useI18n();
+  const { type, shop, chair } = dialog;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [managerMethod, setManagerMethod] = useState(chair?.managerEmail ? 'email' : 'phone');
+  const adding = type === 'barber';
+  const paying = type === 'subscription';
+  const suspending = type === 'suspend';
+  const deleting = type === 'delete-chair' || type === 'delete-barber';
+  const title = paying ? 'Set subscription days' : suspending ? 'Suspend chair' : deleting ? (chair ? 'Delete chair' : 'Delete barber') :
+    adding ? 'Add a barber' : chair ? 'Edit chair' : 'Add a chair';
+  const action = paying ? 'Mark paid' : suspending || deleting ? title : adding ? 'Add barber' : chair ? 'Save chair' : 'Add chair';
+
+  async function submit(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setBusy(true);
+    setError('');
+    try {
+      let message;
+      if (paying) {
+        await call('payChairSubscription', { barberId: shop.id, chairId: chair.id, days: Number(form.get('days')) });
+        message = 'Chair subscription renewed.';
+      } else if (suspending) {
+        await call('suspendChair', { barberId: shop.id, chairId: chair.id });
+        message = 'Chair suspended.';
+      } else if (deleting) {
+        await call(chair ? 'deleteChair' : 'deleteBarber', { barberId: shop.id, chairId: chair?.id });
+        message = chair ? 'Chair deleted.' : 'Barber deleted.';
+      } else {
+        const name = form.get('name').trim();
+        if (!name) throw new Error(`Enter a ${adding ? 'barber' : 'chair'} name.`);
+        if (adding) await call('addBarber', { name, area: form.get('area').trim() });
+        else {
+          const identifier = (form.get(managerMethod) ?? '').trim();
+          const managerName = form.get('manager').trim();
+          if (Boolean(identifier) !== Boolean(managerName)) throw new Error('Enter the manager’s name and their email or mobile number.');
+          await call('updateChair', { barberId: shop.id, chairId: chair?.id, name, visitsPerReward: Number(form.get('visitsPerReward')),
+            managerName, managerPhone: managerMethod === 'phone' && identifier ? normalizePhone(identifier) : '',
+            managerEmail: managerMethod === 'email' ? identifier.toLowerCase() : '' });
+        }
+        message = adding ? 'Barber added.' : chair ? 'Chair updated.' : 'Chair added. Its QR code is ready.';
+      }
+      close();
+      notify(message);
+      try { await refresh(); } catch { notify('Saved. Refresh the page to see the update.'); }
+    } catch (cause) { setError(cause.message); }
+    finally { setBusy(false); }
+  }
+
+  if (type === 'qr') return <Modal title={t('Chair QR code')} className="chair-qr-dialog" close={close}><ChairQr shop={shop} chair={chair} notify={notify} /></Modal>;
+  return <Modal title={t(title)} close={() => { if (!busy) close(); }}>
+    {!adding && !deleting && <p className="muted"><bdi>{shop.name}</bdi>{(paying || suspending) && <> · <bdi>{chair.name}</bdi></>}</p>}
+    <form className="stack-form" onSubmit={submit}>
+      {deleting ? <p>{t(chair ? 'Delete {name}? Its QR code will stop working and pending requests will be declined.' :
+        'Delete {name} and all its chairs? Their QR codes will stop working and pending requests will be declined.', { name: chair?.name ?? shop.name })}</p> : suspending ?
+        <p>{t('Pause new check-ins and free haircut requests for this chair until you record a payment?')}</p> : paying ? <>
+        <label>{t('Subscription days')}<input name="days" type="number" inputMode="numeric" min="1" step="1" defaultValue={30} required autoFocus /></label>
+        <small className="muted">{t('The subscription will run from today.')}</small>
+      </> : <>
+        <label>{t(adding ? 'Barber name' : 'Chair name')}<input name="name" dir="auto" placeholder={t(adding ? 'e.g. The Cut House' : 'e.g. Chair 01')} defaultValue={chair?.name} required maxLength={80} autoFocus /></label>
+        {adding ? <label><span>{t('Area')} <span className="optional">{t('(optional)')}</span></span><input name="area" dir="auto" placeholder={t('e.g. Al Olaya, Riyadh')} maxLength={80} /></label> : <>
+          <label>{t('Confirmed visits per reward')}<input name="visitsPerReward" type="number" inputMode="numeric" min="1" max="100" step="1" defaultValue={chair?.visitsPerReward ?? dialog.threshold ?? 5} required /></label>
+          <label><span>{t('Manager name')} <span className="optional">{t('(optional)')}</span></span><input name="manager" dir="auto" defaultValue={chair?.managerName} placeholder={t('e.g. Omar Al-Qahtani')} maxLength={80} /></label>
+          <label>{t('Manager sign-in method')}<select value={managerMethod} onChange={(event) => setManagerMethod(event.target.value)}>
+            <option value="phone">{t('Mobile number')}</option><option value="email">{t('Email')}</option>
+          </select></label>
+          {managerMethod === 'email' ? <label>{t('Manager email address')}<input name="email" type="email" dir="ltr" defaultValue={chair?.managerEmail} maxLength={254} /></label> :
+            <label>{t('Manager mobile number')}<PhoneInput name="phone" defaultValue={chair?.managerPhone?.replace(/^\+966/, '')} /></label>}
+          <small className="muted">{t('The manager gets access after verifying this email or mobile number.')}</small>
+        </>}
+      </>}
+      <Feedback error>{error}</Feedback>
+      <div className="modal-actions"><Button variant="secondary" disabled={busy} autoFocus={suspending || deleting} onClick={close}>{t('Cancel')}</Button><Button variant={suspending || deleting ? 'danger' : 'primary'} type="submit" disabled={busy}>{t(busy ? 'Saving…' : action)}</Button></div>
+    </form>
+  </Modal>;
+}

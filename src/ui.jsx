@@ -1,0 +1,34 @@
+import React, { useEffect, useRef } from 'react';
+import { Scissors, X } from 'lucide-react';
+import { useI18n } from './i18n';
+
+export function Brand() {
+  const { t } = useI18n();
+  return <div className="brand"><span className="brand-mark"><Scissors size={23} strokeWidth={2.25} /></span><span><bdi>ChairMark<span className="brand-period">.</span></bdi><small>{t('BARBER LOYALTY')}</small></span></div>;
+}
+
+export function Button({ children, variant = 'primary', type = 'button', className = '', ...props }) {
+  return <button type={type} className={`button ${variant} ${className}`} {...props}>{children}</button>;
+}
+
+export function PhoneInput({ inputRef, ...props }) {
+  return <div className="phone-input" dir="ltr"><span aria-hidden="true">+966</span><input ref={inputRef} type="tel" inputMode="tel" autoComplete="tel-national" placeholder="50 123 4567" {...props} /></div>;
+}
+
+export function Modal({ title, children, close, className = '' }) {
+  const { t } = useI18n();
+  const ref = useRef(null);
+  useEffect(() => { ref.current.showModal(); }, []);
+  return <dialog ref={ref} className={`modal ${className}`} aria-labelledby="modal-title" onCancel={(event) => { event.preventDefault(); close(); }}
+    onClick={(event) => { if (event.target === ref.current) close(); }}>
+    <div className="modal-body">
+      <div className="modal-heading"><h2 id="modal-title">{title}</h2><button type="button" className="icon-button" aria-label={t('Close dialog')} onClick={close}><X size={20} /></button></div>
+      {children}
+    </div>
+  </dialog>;
+}
+
+export function Feedback({ children, error = false }) {
+  const { t } = useI18n();
+  return children ? <p className={`feedback ${error ? 'error' : ''}`} role={error ? 'alert' : 'status'}>{t(children)}</p> : null;
+}
