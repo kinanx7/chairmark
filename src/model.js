@@ -32,3 +32,5 @@ export const formatDate = (timestamp, locale) => new Intl.DateTimeFormat(locale,
 }).format(timestamp);
 
 export const callableMessage = (error) => error.message.replace(/ \[\d{3}\]$/, '');
+
+export const isUnavailableChairLink = (error) => ['functions/not-found', 'functions/invalid-argument'].includes(error.code);

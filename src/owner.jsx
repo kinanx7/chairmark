@@ -343,7 +343,7 @@ export function OwnerDialog({ dialog, close, call, refresh, notify }) {
   return <Modal title={t(title)} close={() => { if (!busy) close(); }}>
     {!adding && !deleting && <p className="muted"><bdi>{shop.name}</bdi>{(paying || suspending) && <> · <bdi>{chair.name}</bdi></>}</p>}
     <form className="stack-form" onSubmit={submit}>
-      {deleting ? <p>{t(chair ? 'Delete {name}? Its QR code will stop working and pending requests will be declined.' :
+      {deleting ? <p>{t(chair ? 'Permanently delete {name}, its visits, and its reservations? Its QR code will stop working.' :
         'Delete {name} and all its chairs? Their QR codes will stop working and pending requests will be declined.', { name: chair?.name ?? shop.name })}</p> : suspending ?
         <p>{t('Pause new check-ins, free haircut requests, and reservations for this chair until you record a payment?')}</p> : paying ? <>
         <label>{t('Subscription days')}<input name="days" type="number" inputMode="numeric" min="1" step="1" defaultValue={30} required autoFocus /></label>

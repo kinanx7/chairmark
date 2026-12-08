@@ -5,7 +5,7 @@ import {
 } from 'firebase/auth';
 import { Eye, EyeOff, Mail, QrCode, Smartphone } from 'lucide-react';
 import { auth } from './firebase';
-import { normalizeDigits, normalizePhone } from './model';
+import { isUnavailableChairLink, normalizeDigits, normalizePhone } from './model';
 import { LanguageSelect, useI18n } from './i18n';
 import { Brand, Button, Feedback, PhoneInput } from './ui';
 
@@ -71,7 +71,7 @@ function PasswordField({ autoComplete, confirmation = false }) {
   </div>;
 }
 
-export function AuthPage({ scanCode, call, reportVerification }) {
+export function AuthPage({ scanCode, clearChairLink, call, reportVerification }) {
   const { t, language } = useI18n();
   const [method, setMethod] = useState(scanCode ? 'phone' : 'email');
   const [mode, setMode] = useState('signIn');
@@ -91,9 +91,14 @@ export function AuthPage({ scanCode, call, reportVerification }) {
 
   useEffect(() => {
     let current = true;
-    if (scanCode) call('getChair', { code: scanCode }).then((result) => { if (current) setChair(result); }).catch(() => {});
+    if (scanCode) call('getChair', { code: scanCode }).then((result) => { if (current) setChair(result); }).catch((cause) => {
+      if (current && isUnavailableChairLink(cause)) {
+        setChair(null);
+        clearChairLink();
+      }
+    });
     return () => { current = false; };
-  }, [scanCode, call]);
+  }, [scanCode, clearChairLink, call]);
 
   useEffect(() => () => verifier.current?.clear(), []);
 

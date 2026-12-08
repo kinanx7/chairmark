@@ -1,6 +1,6 @@
 import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Armchair, CalendarDays, Camera, Check, CirclePause, ClipboardList, Clock3, Gift, QrCode, RefreshCw, Scissors, X } from 'lucide-react';
-import { callableMessage, formatDate } from './model';
+import { callableMessage, formatDate, isUnavailableChairLink } from './model';
 import { Button, Feedback, Modal } from './ui';
 import { useI18n } from './i18n';
 import { ActivityStatus, ReservationDialog, Reservations } from './reservations';
@@ -48,7 +48,7 @@ function RewardProgress({ available, target }) {
   </div>;
 }
 
-function CheckIn({ code, chair, chairError, data, call, refresh, notify }) {
+function CheckIn({ code, chair, chairError, data, call, refresh, notify, clearChairLink }) {
   const { t } = useI18n();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -68,8 +68,13 @@ function CheckIn({ code, chair, chairError, data, call, refresh, notify }) {
       notify(kind === 'visit' ? 'Visit request sent.' : 'Free haircut request sent.');
       await refresh();
     } catch (cause) {
+      if (isUnavailableChairLink(cause)) {
+        clearChairLink();
+        await refresh().catch(() => {});
+        return;
+      }
       const suspended = cause.details?.reason === 'chair-suspended';
-      setError(suspended ? chairPaused : cause.message);
+      setError(suspended ? chairPaused : callableMessage(cause));
       if (suspended) await refresh().catch(() => {});
     }
     finally { setBusy(false); }
@@ -160,7 +165,60 @@ function LoyaltyCards({ chairs, cards, showProgress }) {
   </section>;
 }
 
-export function Customer({ data, code, call, refresh, notify }) {
+function ScratchCard({ chair, available, visits, call, refresh }) {
+  const { t, number } = useI18n();
+  const [sentId, setSentId] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const requestId = useRef(null);
+  const target = chair.threshold;
+  const completed = Math.min(available, target);
+  const ready = completed >= target;
+  const sentStatus = visits.find((visit) => visit.id === sentId)?.status;
+  const pending = chair.pendingRequest || (sentId && !sentStatus);
+
+  async function redeem() {
+    setBusy(true);
+    setError('');
+    requestId.current ??= crypto.randomUUID();
+    try {
+      const result = await call('requestVisit', { barberId: chair.barberId, chairId: chair.chairId, kind: 'reward', requestId: requestId.current });
+      setSentId(result.id);
+      requestId.current = null;
+      await refresh().catch(() => {});
+    } catch (cause) {
+      setError(isUnavailableChairLink(cause) ? 'This chair is no longer available.' : callableMessage(cause));
+      await refresh().catch(() => {});
+    } finally { setBusy(false); }
+  }
+
+  const rewardState = pending ? 'Waiting for approval' : !ready ? 'Locked' : chair.available ? 'Tap to request' : 'Unavailable';
+  return <div className="scratch-card">
+    <p className="scratch-count" aria-live="polite">{t('{count} of {target} confirmed visits', { count: number(completed), target: number(target) })}</p>
+    <ol className="scratch-grid" aria-label={t('Free haircut progress')}>
+      {Array.from({ length: target }, (_, index) => {
+        const unlocked = index < completed;
+        return <li key={index} className={`scratch-tile${unlocked ? ' unlocked' : ''}`}>
+          <span className="scratch-number">{number(index + 1)}</span>
+          <span className="scratch-check" aria-hidden="true"><Check size={23} strokeWidth={3} /></span>
+          <span className="scratch-cover" aria-hidden="true"><Scissors size={23} /></span>
+          <span className="sr-only">{t(unlocked ? 'Confirmed' : 'Locked')}</span>
+        </li>;
+      })}
+      <li className="scratch-reward">
+        <button type="button" disabled={!ready || !chair.available || Boolean(pending) || busy} onClick={redeem}>
+          <Gift size={23} aria-hidden="true" /><strong>{t('Free haircut')}</strong>
+          <small>{t(busy ? 'Please wait…' : rewardState)}</small>
+        </button>
+      </li>
+    </ol>
+    <Feedback error>{error}</Feedback>
+    <Feedback>{sentStatus === 'approved' ? 'Free haircut confirmed.' : sentStatus === 'declined' ? 'The chair manager declined this request.' :
+      sentId && pending ? 'Free haircut request sent.' : ''}</Feedback>
+  </div>;
+}
+
+export function Customer({ data, code, clearChairLink, call, refresh, notify }) {
   const { t } = useI18n();
   const [scanning, setScanning] = useState(false);
   const [booking, setBooking] = useState(null);
@@ -184,21 +242,32 @@ export function Customer({ data, code, call, refresh, notify }) {
     }).catch((cause) => {
       if (!active) return;
       setChair(null);
-      setChairError(cause.message);
+      if (isUnavailableChairLink(cause)) {
+        setChairError('');
+        clearChairLink();
+        return;
+      }
+      setChairError(callableMessage(cause));
     });
     return () => { active = false; };
-  }, [call, code, data]);
+  }, [call, clearChairLink, code, data]);
 
   useEffect(() => {
-    if (!scannedChairId || scanIsSaved) return undefined;
+    if (!code || !scannedChairId || scanIsSaved) return undefined;
     let active = true;
     call('saveScannedChair', { code }).then(async () => {
       if (!active) return;
       setSaveError('');
       await refresh();
-    }).catch((cause) => { if (active) setSaveError(callableMessage(cause)); });
+    }).catch((cause) => {
+      if (!active) return;
+      if (isUnavailableChairLink(cause)) {
+        setChair(null);
+        clearChairLink();
+      } else setSaveError(callableMessage(cause));
+    });
     return () => { active = false; };
-  }, [call, code, refresh, scannedChairId, scanIsSaved]);
+  }, [call, clearChairLink, code, refresh, scannedChairId, scanIsSaved]);
 
   if (!data.name) return <><div className="page-heading"><div><h1>{t('Welcome to ChairMark')}</h1><p>{t('Your visits and free haircuts in one place.')}</p></div></div><ProfileForm chair={chair} call={call} refresh={refresh} /></>;
 
@@ -206,7 +275,7 @@ export function Customer({ data, code, call, refresh, notify }) {
     <div className="page-heading"><div><h1>{t('My visits')}</h1><p>{t('Hi, {name}. See your progress toward a free haircut.', { name: data.name.split(' ')[0] })}</p></div>
       {code && <Button variant="secondary" onClick={() => setScanning(true)}><Camera size={17} />{t('Scan QR code')}</Button>}
     </div>
-    {code ? <CheckIn key={code} code={code} chair={chair} chairError={chairError} data={data} call={call} refresh={refresh} notify={notify} /> :
+    {code ? <CheckIn key={code} code={code} chair={chair} chairError={chairError} data={data} call={call} refresh={refresh} notify={notify} clearChairLink={clearChairLink} /> :
       <section className="panel checkin-panel reservation-start"><span className="metric-icon"><CalendarDays size={24} /></span>
         <div className="checkin-copy"><h2>{t('Book your next visit')}</h2><p className="muted">{t('Choose a chair and your preferred time.')}</p></div>
         <div className="checkin-actions">
@@ -221,15 +290,45 @@ export function Customer({ data, code, call, refresh, notify }) {
     {progressChair && <Modal title={<><bdi>{progressChair.barberName}</bdi> · <bdi>{progressChair.chairName}</bdi></>}
       close={() => setProgressId(null)} className="chair-progress-dialog">
       {progressChair.threshold == null ? <p className="muted">{t('Reward progress is unavailable.')}</p> : <>
-        <RewardProgress available={progressCredits} target={progressChair.threshold} />
+        <ScratchCard key={progressChair.chairId} chair={progressChair} available={progressCredits} visits={data.visits} call={call} refresh={refresh} />
         <p className="muted">{t('Visit credits are shared across chairs at this barber.')}</p>
-        {progressCredits >= progressChair.threshold && progressChair.available &&
-          <p>{t('Scan this chair’s QR code at your next visit to use your free haircut.')}</p>}
       </>}
     </Modal>}
     <Reservations entries={data.reservations} />
     <Activity visits={data.visits} />
   </>;
+}
+
+function ChairRewardSettings({ chair, close, call, refresh, notify }) {
+  const { t } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function submit(event) {
+    event.preventDefault();
+    const visitsPerReward = Number(new FormData(event.currentTarget).get('visitsPerReward'));
+    setBusy(true);
+    setError('');
+    try {
+      await call('updateChairRewardTarget', { barberId: chair.barberId, chairId: chair.id, visitsPerReward });
+      close();
+      notify('Reward rule updated.');
+      await refresh().catch(() => notify('Saved. Refresh the page to see the update.'));
+    } catch (cause) { setError(callableMessage(cause)); }
+    finally { setBusy(false); }
+  }
+
+  return <Modal title={t('Edit reward rule')} close={() => { if (!busy) close(); }}>
+    <p><bdi>{chair.barberName}</bdi> · <bdi>{chair.name}</bdi></p>
+    <form className="stack-form" onSubmit={submit}>
+      <label>{t('Confirmed visits per reward')}
+        <input name="visitsPerReward" type="number" inputMode="numeric" min="1" max="100" defaultValue={chair.visitsPerReward} required />
+      </label>
+      <Feedback error>{error}</Feedback>
+      <div className="modal-actions"><Button variant="secondary" onClick={close} disabled={busy}>{t('Cancel')}</Button>
+        <Button type="submit" disabled={busy}>{t(busy ? 'Saving…' : 'Save')}</Button></div>
+    </form>
+  </Modal>;
 }
 
 export function Manager({ data, call, refresh, notify, showQr }) {
@@ -238,7 +337,9 @@ export function Manager({ data, call, refresh, notify, showQr }) {
   const [busy, setBusy] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const [rewardChairId, setRewardChairId] = useState(null);
   const chair = data.chairs.find((item) => item.id === selectedId) ?? data.chairs[0];
+  const rewardChair = data.chairs.find((item) => item.id === rewardChairId);
   const suspendedChairs = data.chairs.filter((item) => item.suspended);
 
   async function refreshQueue() {
@@ -278,8 +379,10 @@ export function Manager({ data, call, refresh, notify, showQr }) {
         {data.chairs.length > 1 && <label className="chair-select">{t('Assigned chair')}<select value={chair.id} onChange={(event) => { setSelectedId(event.target.value); setError(''); }}>
           {data.chairs.map((item) => <option key={item.id} value={item.id}>{item.barberName} · {item.name}</option>)}
         </select></label>}
+        <Button variant="secondary" onClick={() => setRewardChairId(chair.id)}><Gift size={17} />{t('Edit reward rule')}</Button>
         {chair.code && <Button variant="secondary" onClick={() => showQr(chair.id)}><QrCode size={17} />{t('Show chair QR')}</Button>}
       </div>
+      {rewardChair && <ChairRewardSettings key={`reward:${rewardChair.id}`} chair={rewardChair} close={() => setRewardChairId(null)} call={call} refresh={refresh} notify={notify} />}
       <section className="panel activity">
         <div className="section-head"><div><h2>{t('Waiting for approval')}</h2><p>{t(chair.pending.length === 1 ? '{count} pending request' : '{count} pending requests', { count: number(chair.pending.length) })}</p></div><Clock3 size={22} className="muted" /></div>
         <Feedback error>{error}</Feedback>

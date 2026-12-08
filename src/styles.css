@@ -348,6 +348,26 @@ tbody tr:not(.detail-row):hover { background: #fcf8f3; }
 :is(.saved-chair-summary, .balance-card-button):hover .progress-action { text-decoration: underline; text-underline-offset: 3px; }
 .chair-progress-dialog h2 { overflow-wrap: anywhere; }
 .chair-progress-dialog .modal-body > p { margin: 10px 0 0; }
+.scratch-card { padding: 13px; border: 1px solid #edcfb8; border-radius: 10px; background: #fff6eb; }
+.scratch-count { color: #713b21; font-weight: 760; font-size: .9rem; }
+.scratch-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(78px, 100%), 1fr)); gap: 7px; padding: 0; margin: 10px 0 0; list-style: none; }
+.scratch-tile, .scratch-reward button { min-height: 85px; border-radius: 9px; }
+.scratch-tile { position: relative; display: grid; place-items: center; overflow: hidden; border: 1px dashed #c28d67; background: #fffaf1; color: #99431f; }
+.scratch-number { position: absolute; inset-block-start: 5px; inset-inline-start: 7px; z-index: 1; font-size: .78rem; font-weight: 810; }
+.scratch-cover { position: absolute; inset: 0; display: grid; place-items: center; color: #743719;
+  background: repeating-linear-gradient(-37deg, #ffffff22 0 3px, transparent 3px 8px), linear-gradient(142deg, #ffe2b9, #ef9e69);
+  transition: opacity .35s ease, transform .35s ease; }
+.scratch-cover svg { transform: rotate(-24deg); }
+.scratch-tile.unlocked { border-color: #db9d71; background: #fff3df; }
+.scratch-tile.unlocked .scratch-cover { opacity: 0; transform: translateY(-65%) rotate(-22deg); }
+.scratch-reward { display: grid; min-width: 0; }
+.scratch-reward button { display: grid; align-content: center; justify-items: center; gap: 3px; padding: 7px 4px; border: 1px solid #1d5333;
+  background: #24623d; color: #fff; font-size: .78rem; line-height: 1.2; overflow-wrap: anywhere; }
+.scratch-reward button:hover:enabled { background: #1b5031; }
+.scratch-reward button:disabled { cursor: default; opacity: 1; background: #e1f1e5; border-color: #a4caac; color: #24623d; }
+.scratch-reward small { font-size: .71rem; }
+.scratch-card .feedback { margin-top: 8px; }
+@media (prefers-reduced-motion: reduce) { .scratch-cover { transition: none; } }
 .activity { margin-bottom: 15px; }
 .activity > .feedback { margin: 0 16px 9px; }
 .activity-list { padding: 0; margin: 0; list-style: none; }

@@ -15,7 +15,6 @@ import { LanguageProvider, LanguageSelect, useI18n } from './i18n';
 import './styles.css';
 
 const ChairLog = lazy(() => import('./log').then((module) => ({ default: module.ChairLog })));
-const scanCode = new URLSearchParams(location.search).get('chair');
 const navigation = {
   overview: { label: 'Overview', icon: LayoutGrid },
   barbers: { label: 'Barbers & chairs', icon: Store },
@@ -41,6 +40,7 @@ function AccountDetails({ account, name, data, close }) {
 
 function App() {
   const { t, locale } = useI18n();
+  const [scanCode, setScanCode] = useState(() => new URLSearchParams(location.search).get('chair'));
   const [user, setUser] = useState(undefined);
   const [verificationMessage, setVerificationMessage] = useState(null);
   const [data, setData] = useState(null);
@@ -67,6 +67,13 @@ function App() {
       setError('');
     }
     return result;
+  }, []);
+
+  const clearChairLink = useCallback(() => {
+    const url = new URL(location.href);
+    url.searchParams.delete('chair');
+    history.replaceState(history.state, '', url);
+    setScanCode(null);
   }, []);
 
   useEffect(() => {
@@ -106,7 +113,7 @@ function App() {
 
   if (!auth) return <div className="loading-screen"><Brand /><p role="alert">{t('Set the Firebase web configuration to open ChairMark.')}</p><LanguageSelect /></div>;
   if (user === undefined) return <div className="loading-screen"><Brand /><p>{t('Loading ChairMark…')}</p></div>;
-  if (!user) return <AuthPage scanCode={scanCode} call={liveCall} reportVerification={setVerificationMessage} />;
+  if (!user) return <AuthPage scanCode={scanCode} clearChairLink={clearChairLink} call={liveCall} reportVerification={setVerificationMessage} />;
   if (awaitingEmail) return <VerifyEmail account={user} initialMessage={verificationMessage} signOut={logOut} />;
   if (!data) return <div className="loading-screen"><Brand />{error ? <>
     <p role="alert">{t(error)}</p><Button onClick={() => refresh().catch((cause) => setError(cause.message))}>{t('Retry')}</Button>
@@ -159,7 +166,7 @@ function App() {
         {owner && section !== 'log' && <Owner data={data} screen={section} setScreen={navigate} open={setDialog} date={date} call={liveCall} refresh={refresh} notify={setNotice} />}
         {activeRole === 'manager' && section !== 'log' && <Manager data={data} call={liveCall} refresh={refresh} notify={setNotice}
           showQr={(chairId) => setDialog({ type: 'manager-qr', chairId })} />}
-        {activeRole === 'customer' && <Customer data={data} code={scanCode} call={liveCall} refresh={refresh} notify={setNotice} />}
+        {activeRole === 'customer' && <Customer data={data} code={scanCode} clearChairLink={clearChairLink} call={liveCall} refresh={refresh} notify={setNotice} />}
         <footer className="main-footer"><Scissors size={14} /> <span>ChairMark</span><span className="footer-divider" /> {t('Barber loyalty')}</footer>
       </main>
     </div>
