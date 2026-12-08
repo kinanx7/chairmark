@@ -106,7 +106,7 @@ export function Reservations({ entries = [], chair, call, refresh, notify }) {
     <Feedback error>{error}</Feedback>
     {ordered.length ? <ul className="activity-list manager-list">{ordered.map((entry) => <li key={entry.id}>
       <span className="chair-icon"><CalendarDays size={19} /></span>
-      <div className="manager-visitor"><strong>{chair ? <bdi>{entry.customerName}</bdi> : <><bdi>{entry.barberName}</bdi> · <bdi>{entry.chairName}</bdi></>}</strong>
+      <div className="manager-visitor"><strong>{chair ? <bdi>{entry.customerName || t('Deleted account')}</bdi> : <><bdi>{entry.barberName}</bdi> · <bdi>{entry.chairName}</bdi></>}</strong>
         <ReservationTimes reservation={entry} /></div>
       {chair && entry.status === 'pending' ? <div className="manager-actions">
         <Button variant="secondary" disabled={Boolean(busy)} onClick={() => decline(entry.id)}><X size={16} />{t('Decline')}</Button>

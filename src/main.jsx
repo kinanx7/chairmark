@@ -1,7 +1,7 @@
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { onIdTokenChanged, signOut } from 'firebase/auth';
-import { CalendarDays, ClipboardList, Gift, LayoutGrid, LogOut, Scissors, Store } from 'lucide-react';
+import { CalendarDays, ClipboardList, Gift, LayoutGrid, LogOut, Scissors, Store, Users } from 'lucide-react';
 import '@fontsource-variable/dm-sans';
 import '@fontsource-variable/manrope';
 import '@fontsource-variable/noto-sans-arabic';
@@ -15,11 +15,13 @@ import { LanguageProvider, LanguageSelect, useI18n } from './i18n';
 import './styles.css';
 
 const ChairLog = lazy(() => import('./log').then((module) => ({ default: module.ChairLog })));
+const AccountManager = lazy(() => import('./accounts').then((module) => ({ default: module.AccountManager })));
 const navigation = {
   overview: { label: 'Overview', icon: LayoutGrid },
   barbers: { label: 'Barbers & chairs', icon: Store },
   loyalty: { label: 'Loyalty settings', icon: Gift },
   log: { label: 'Log', icon: ClipboardList },
+  accounts: { label: 'Account manager', icon: Users },
 };
 const managerNavigation = { overview: { label: 'Visit requests', icon: LayoutGrid }, log: navigation.log };
 const roles = { owner: 'Owner', manager: 'Chair manager', customer: 'Customer' };
@@ -49,19 +51,35 @@ function App() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const loadVersion = useRef(0);
+  const sessionUid = useRef(null);
   const awaitingEmail = Boolean(user?.email && !user.emailVerified);
 
   useEffect(() => {
     localStorage.removeItem('chairmark-demo-v1');
-    return auth ? onIdTokenChanged(auth, (account) => setUser(account ? {
-      uid: account.uid, email: account.email, emailVerified: account.emailVerified, phoneNumber: account.phoneNumber,
-    } : null)) : undefined;
+    return auth ? onIdTokenChanged(auth, (account) => {
+      const uid = account?.uid ?? null;
+      if (sessionUid.current !== uid) {
+        sessionUid.current = uid;
+        loadVersion.current++;
+        setData(null);
+        setScreen('overview');
+        setDialog(null);
+        setError('');
+      }
+      setUser(account ? { uid, email: account.email, emailVerified: account.emailVerified, phoneNumber: account.phoneNumber } : null);
+    }) : undefined;
   }, []);
 
   const refresh = useCallback(async () => {
     const version = ++loadVersion.current;
     const uid = auth?.currentUser?.uid;
-    const result = await liveCall('getDashboard');
+    let result;
+    try { result = await liveCall('getDashboard'); }
+    catch (cause) {
+      if (cause.details?.reason !== 'account-deleted' || uid !== auth?.currentUser?.uid) throw cause;
+      await signOut(auth);
+      return null;
+    }
     if (version === loadVersion.current && uid === auth?.currentUser?.uid) {
       setData(result);
       setError('');
@@ -162,8 +180,9 @@ function App() {
       </header>
       <main id="main" className="main">
         {error && <p className="feedback error" role="alert">{t(error)}</p>}
-        {section === 'log' && <Suspense fallback={<p role="status">{t('Loading chair history…')}</p>}><ChairLog key={activeRole} call={liveCall} owner={owner} /></Suspense>}
-        {owner && section !== 'log' && <Owner data={data} screen={section} setScreen={navigate} open={setDialog} date={date} call={liveCall} refresh={refresh} notify={setNotice} />}
+        {section === 'log' && <Suspense fallback={<p role="status">{t('Loading chair history…')}</p>}><ChairLog key={activeRole} call={liveCall} owner={owner} notify={setNotice} /></Suspense>}
+        {owner && section === 'accounts' && <Suspense fallback={<p role="status">{t('Loading accounts…')}</p>}><AccountManager call={liveCall} notify={setNotice} /></Suspense>}
+        {owner && section !== 'log' && section !== 'accounts' && <Owner data={data} screen={section} setScreen={navigate} open={setDialog} date={date} call={liveCall} refresh={refresh} notify={setNotice} />}
         {activeRole === 'manager' && section !== 'log' && <Manager data={data} call={liveCall} refresh={refresh} notify={setNotice}
           showQr={(chairId) => setDialog({ type: 'manager-qr', chairId })} />}
         {activeRole === 'customer' && <Customer data={data} code={scanCode} clearChairLink={clearChairLink} call={liveCall} refresh={refresh} notify={setNotice} />}

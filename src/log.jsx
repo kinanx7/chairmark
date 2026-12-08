@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarDays, Copy, Gift, Phone, Scissors } from 'lucide-react';
+import { CalendarDays, Copy, Gift, Phone, RotateCcw, Scissors, Trash2 } from 'lucide-react';
 import { callableMessage, formatDate } from './model';
 import { ActivityStatus, ReservationTimes } from './reservations';
-import { Button, Feedback, Modal } from './ui';
+import { Button, ConfirmAction, Feedback, Modal } from './ui';
 import { useI18n } from './i18n';
 
 const statuses = {
@@ -16,29 +16,42 @@ const managerViews = {
   rewards: { label: 'Free haircuts', collection: 'visits', kind: 'reward', icon: Gift, empty: 'No free haircuts redeemed for this chair yet.' },
 };
 
-function LogEntries({ selection, view, call }) {
-  const { t } = useI18n();
+function LogEntries({ selection, view, trash, call, onTrash, notify }) {
+  const { t, locale } = useI18n();
   const [page, setPage] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [restoring, setRestoring] = useState(null);
   const { barberId, chairId } = selection;
   const { collection, kind = null, empty = 'No activity for this chair yet.' } = view;
+  const action = trash ? 'getChairLogTrash' : 'getChairLog';
 
   useEffect(() => {
     let active = true;
-    call('getChairLog', { barberId, chairId, collection, kind }).then((result) => { if (active) setPage(result); })
+    call(action, { barberId, chairId, collection, kind }).then((result) => { if (active) setPage(result); })
       .catch((cause) => { if (active) setError(callableMessage(cause)); });
     return () => { active = false; };
-  }, [barberId, chairId, collection, kind, call]);
+  }, [action, barberId, chairId, collection, kind, call]);
 
   async function loadMore() {
     setLoading(true);
     setError('');
     try {
-      const next = await call('getChairLog', { barberId, chairId, collection, kind, before: page.next });
+      const next = await call(action, { barberId, chairId, collection, kind, before: page.next });
       setPage({ ...next, entries: [...page.entries, ...next.entries] });
     } catch (cause) { setError(callableMessage(cause)); }
     finally { setLoading(false); }
+  }
+
+  async function restore(trashId) {
+    setError('');
+    setRestoring(trashId);
+    try {
+      await call('restoreChairLog', { barberId, chairId, trashId });
+      setPage((current) => ({ ...current, entries: current.entries.filter((entry) => entry.id !== trashId) }));
+      notify('Log entry restored.');
+    } catch (cause) { setError(callableMessage(cause)); }
+    finally { setRestoring(null); }
   }
 
   const [color, status] = statuses[(page?.chair ?? selection).status];
@@ -47,19 +60,27 @@ function LogEntries({ selection, view, call }) {
       <span className={`status-pill ${color}`}><i />{t(status)}</span></div>
     <Feedback error>{error}</Feedback>
     {page?.entries.length ? <ul className="activity-list log-list">{page.entries.map((entry) => {
-      const reservation = collection === 'reservations';
+      const reservation = (entry.collection ?? collection) === 'reservations';
       const reward = entry.kind === 'reward';
       const redeemed = reward && entry.status === 'approved';
       const Icon = reservation ? CalendarDays : reward ? Gift : Scissors;
       return <li key={entry.id} className={redeemed ? 'log-redeemed' : undefined}>
         <span className="chair-icon"><Icon size={18} aria-hidden="true" /></span>
-        <div><strong><bdi>{entry.customerName}</bdi></strong>
+        <div className="log-entry-details"><strong><bdi>{entry.customerName || t('Deleted account')}</bdi></strong>
           {entry.contact && <small><bdi dir="ltr">{entry.contact}</bdi></small>}
-          {reservation ? <ReservationTimes reservation={entry} /> : <LogVisitTime entry={entry} redeemed={redeemed} />}</div>
-        <ActivityStatus status={entry.status} />
+          {reservation ? <ReservationTimes reservation={entry} /> : <LogVisitTime entry={entry} redeemed={redeemed} />}
+          {trash && <small>{t('Deletes permanently on {time}', { time: formatDate(entry.expiresAt, locale) })}</small>}
+        </div>
+        <div className="log-entry-actions"><ActivityStatus status={entry.status} />
+          {trash ? <Button variant="secondary" disabled={Boolean(restoring) || loading} onClick={() => restore(entry.id)}>
+            <RotateCcw size={16} aria-hidden="true" />{t(restoring === entry.id ? 'Please wait…' : 'Restore')}
+          </Button> : onTrash && entry.canTrash && <Button variant="danger-quiet" onClick={() => onTrash({ entryId: entry.id })}>
+            <Trash2 size={16} aria-hidden="true" />{t('Move to Trash')}
+          </Button>}
+        </div>
       </li>;
-    })}</ul> : !error && <p className="empty-state">{t(page ? empty : 'Loading chair history…')}</p>}
-    {page?.next && <div className="log-more"><Button variant="secondary" onClick={loadMore} disabled={loading}>{t(loading ? 'Please wait…' : 'Load older activity')}</Button></div>}
+    })}</ul> : !error && <p className="empty-state">{t(page ? trash ? 'Trash is empty for this chair.' : empty : 'Loading chair history…')}</p>}
+    {page?.next && <div className="log-more"><Button variant="secondary" onClick={loadMore} disabled={loading || Boolean(restoring)}>{t(loading ? 'Please wait…' : 'Load older activity')}</Button></div>}
   </>;
 }
 
@@ -132,7 +153,7 @@ function CustomerNumbers({ chair, call, close }) {
   </Modal>;
 }
 
-export function ChairLog({ call, owner }) {
+export function ChairLog({ call, owner, notify }) {
   const { t } = useI18n();
   const [chairs, setChairs] = useState(null);
   const [selectedId, setSelectedId] = useState('');
@@ -140,6 +161,9 @@ export function ChairLog({ call, owner }) {
   const [error, setError] = useState('');
   const [version, setVersion] = useState(0);
   const [numbersOpen, setNumbersOpen] = useState(false);
+  const [trash, setTrash] = useState(false);
+  const [trashAction, setTrashAction] = useState(null);
+  const [entriesVersion, setEntriesVersion] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -150,9 +174,20 @@ export function ChairLog({ call, owner }) {
 
   const selected = chairs?.find((chair) => chair.chairId === selectedId) ?? chairs?.[0];
   const view = owner ? { collection: viewId } : managerViews[viewId];
+  async function moveToTrash() {
+    const { moved } = await call('trashChairLog', { barberId: selected.barberId, chairId: selected.chairId,
+      collection: viewId, entryId: trashAction.entryId });
+    setTrashAction(null);
+    setEntriesVersion((current) => current + 1);
+    notify(moved ? 'Moved to Trash.' : 'No completed entries to move.');
+  }
   return <>
     <div className="page-heading"><div><h1>{t('Log')}</h1><p>{t('Review chair status, customer details, and past activity.')}</p></div>
-      <Button variant="secondary" onClick={() => { setChairs(null); setError(''); setVersion((current) => current + 1); }}>{t('Refresh')}</Button></div>
+      <div className="log-heading-actions">
+        {owner && <Button variant={trash ? 'primary' : 'secondary'} aria-pressed={trash} onClick={() => setTrash((current) => !current)}><Trash2 size={16} aria-hidden="true" />{t('Trash')}</Button>}
+        <Button variant="secondary" onClick={() => { setChairs(null); setError(''); setVersion((current) => current + 1); }}>{t('Refresh')}</Button>
+      </div>
+    </div>
     <section className="panel activity chair-log">
       {error && <Feedback error>{error}</Feedback>}
       {selected ? <>
@@ -162,14 +197,15 @@ export function ChairLog({ call, owner }) {
               {chairs.map((chair) => <option key={chair.chairId} value={chair.chairId}>{chair.barberName} · {chair.chairName}{chair.status === 'archived' ? ` (${t('Archived')})` : ''}</option>)}
             </select>
           </label>
-          {owner && <label className="chair-select">{t('Activity type')}
+          {owner && !trash && <label className="chair-select">{t('Activity type')}
             <select value={viewId} onChange={(event) => setViewId(event.target.value)}>
               <option value="visits">{t('Visit activity')}</option><option value="reservations">{t('Reservations')}</option>
             </select>
           </label>}
-          {owner && <Button variant="secondary" className="log-number-button" onClick={() => setNumbersOpen(true)}>
-            <Phone size={16} />{t('Get customer numbers')}
-          </Button>}
+          {owner && !trash && <>
+            <Button variant="secondary" className="log-number-button" onClick={() => setNumbersOpen(true)}><Phone size={16} />{t('Get customer numbers')}</Button>
+            <Button variant="danger-quiet" className="log-number-button" onClick={() => setTrashAction({})}><Trash2 size={16} />{t('Clear log')}</Button>
+          </>}
         </div>
         {!owner && <div className="log-views" role="group" aria-label={t('Activity type')}>
           {Object.entries(managerViews).map(([id, option]) => <Button key={id} variant="secondary"
@@ -177,9 +213,15 @@ export function ChairLog({ call, owner }) {
             <option.icon size={17} aria-hidden="true" />{t(option.label)}
           </Button>)}
         </div>}
-        <LogEntries key={`${selected.chairId}:${viewId}:${version}`} selection={selected} view={view} call={call} />
+        <LogEntries key={`${selected.chairId}:${viewId}:${trash}:${version}:${entriesVersion}`} selection={selected} view={view} trash={trash}
+          call={call} onTrash={owner ? setTrashAction : undefined} notify={notify} />
       </> : !error && <p className="empty-state">{t(chairs ? 'No chairs available for this log.' : 'Loading chair history…')}</p>}
     </section>
     {owner && numbersOpen && selected && <CustomerNumbers key={selected.chairId} chair={selected} call={call} close={() => setNumbersOpen(false)} />}
+    {owner && trashAction && selected && <ConfirmAction title={trashAction.entryId ? 'Move log entry to Trash' : 'Clear log'} action="Move to Trash"
+      message={trashAction.entryId ? 'You can restore this entry from Trash for 30 days.' : 'Completed entries in this view go to Trash for 30 days. Pending requests and upcoming appointments stay active.'}
+      close={() => setTrashAction(null)} confirm={moveToTrash}>
+      <p className="muted"><bdi>{selected.barberName}</bdi> · <bdi>{selected.chairName}</bdi> · {t(viewId === 'visits' ? 'Visit activity' : 'Reservations')}</p>
+    </ConfirmAction>}
   </>;
 }

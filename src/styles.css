@@ -307,6 +307,7 @@ tbody tr:not(.detail-row):hover { background: #fcf8f3; }
 .log-controls label { flex: 1 1 190px; min-width: 0; }
 .log-controls select { min-width: 0; }
 .log-number-button { align-self: flex-end; min-height: 43px; }
+.log-heading-actions, .log-entry-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
 .log-views { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 17px 0; }
 .log-views .button[aria-pressed="true"] { color: #a83c13; border-color: #e9c7ad; background: #fff0e7; }
 .log-views .log-rewards-filter { color: #24623d; }
@@ -314,6 +315,8 @@ tbody tr:not(.detail-row):hover { background: #fcf8f3; }
 .log-list { overflow-wrap: anywhere; }
 .log-list li > div { min-width: 0; }
 .log-list .status-pill { flex: none; }
+.log-entry-details { flex: 1 1 0; }
+.log-entry-actions { justify-content: flex-end; }
 .log-list .log-redeemed { background: #f2f9f3; }
 .log-redeemed .chair-icon { color: #24623d; background: #dceddf; }
 .log-redeemed .log-entry-time { color: #24623d; }
@@ -436,6 +439,9 @@ tbody tr:not(.detail-row):hover { background: #fcf8f3; }
   .row-arrow { width: 24px; }
   .manager-actions { flex-wrap: wrap; }
   .manager-list li { flex-wrap: wrap; }
+  .log-list li { flex-wrap: wrap; }
+  .log-list li:has(.log-entry-actions .button) .log-entry-details { flex-basis: calc(100% - 46px); }
+  .log-entry-actions:has(.button) { flex: 1 1 100%; }
   .manager-visitor { flex: 1 1 70%; }
   .button, .chair-row .button, .chair-list-heading .button { min-height: 44px; }
   .search input, .stack-form input, .chair-select select, .qr-link { font-size: 1rem; }

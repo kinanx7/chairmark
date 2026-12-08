@@ -4,11 +4,17 @@ import { getAuth } from 'firebase-admin/auth';
 import { getDatabaseWithUrl } from 'firebase-admin/database';
 import { defineString } from 'firebase-functions/params';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
+import { onSchedule } from 'firebase-functions/v2/scheduler';
 
 const app = initializeApp();
 const ownerEmail = defineString('CHAIRMARK_OWNER_EMAIL');
 const databaseUrl = defineString('CHAIRMARK_DATABASE_URL');
-const callable = (handler) => onCall({ region: 'europe-west1', maxInstances: 10 }, handler);
+const callable = (handler) => onCall({ region: 'europe-west1', maxInstances: 10 }, async (request) => {
+  if (request.auth && await read(`accountDeletions/${request.auth.uid}`)) {
+    throw new HttpsError('unauthenticated', 'This account was deleted. Sign up again to continue.', { reason: 'account-deleted' });
+  }
+  return handler(request);
+});
 
 function ref(path) {
   const url = process.env.FIREBASE_DATABASE_EMULATOR_HOST
@@ -130,7 +136,7 @@ function transactShop(barberId, mutate, options) {
 
 function activityView(id, entry) {
   const { customerName, barberName, chairName, chairId, status, kind, createdAt, reviewedAt, requestedAt, scheduledAt } = entry;
-  return { id, customerName, barberName, chairName, chairId, status, kind, createdAt,
+  return { id, customerName: customerName ?? '', barberName, chairName, chairId, status, kind, createdAt,
     ...(reviewedAt ? { reviewedAt } : {}), ...(requestedAt ? { requestedAt } : {}), ...(scheduledAt ? { scheduledAt } : {}) };
 }
 
@@ -420,6 +426,9 @@ export const deleteChair = callable(async (request) => {
     for (const [reservationId, reservation] of Object.entries(shop.reservations ?? {})) {
       if (reservation.chairId === chairId) delete shop.reservations[reservationId];
     }
+    for (const [key, item] of Object.entries(shop.logTrash ?? {})) {
+      if (item.chairId === chairId) delete shop.logTrash[key];
+    }
     for (const [code, pointer] of Object.entries(database.chairCodes ?? {})) {
       if (pointer.barberId === barberId && pointer.chairId === chairId) delete database.chairCodes[code];
     }
@@ -677,9 +686,101 @@ export const getLogChairs = callable(async (request) => {
 });
 
 const logPageSize = 25;
+const trashRetention = 30 * 86_400_000;
+const logCollections = ['visits', 'reservations'];
 
 function logTime(entry) {
   return entry.reviewedAt ?? entry.createdAt;
+}
+
+function canTrashEntry(entry, collection, now) {
+  if (entry.trashedAt) return false;
+  if (entry.status === 'declined') return true;
+  return entry.status === 'approved' && (collection === 'visits' || (entry.scheduledAt ?? entry.requestedAt ?? entry.createdAt) <= now);
+}
+
+export const trashChairLog = callable(async (request) => {
+  requiredOwner(request);
+  const barberId = id(request.data?.barberId);
+  const chairId = id(request.data?.chairId);
+  const collection = request.data?.collection;
+  const entryId = request.data?.entryId == null ? null : id(request.data.entryId, 220);
+  if (!logCollections.includes(collection)) throw new HttpsError('invalid-argument', 'This link or request is invalid.');
+  const now = Date.now();
+  return transactShop(barberId, (shop) => {
+    requiredRecord(shop.chairs?.[chairId], 'This chair could not be found.');
+    const records = shop[collection] ?? {};
+    if (entryId && records[entryId]?.chairId !== chairId) throw new HttpsError('not-found', 'This log entry could not be found.');
+    const entries = entryId ? [[entryId, records[entryId]]] : Object.entries(records);
+    let moved = 0;
+    for (const [key, entry] of entries) {
+      if (entry.chairId !== chairId || entry.trashedAt) continue;
+      if (!canTrashEntry(entry, collection, now)) {
+        if (entryId) throw new HttpsError('failed-precondition', 'Pending requests and upcoming appointments stay active.');
+        continue;
+      }
+      const trash = shop.logTrash ??= {};
+      trash[`${collection}_${key}`] = { chairId, collection, entryId: key, expiresAt: now + trashRetention, chairTimeline: `${chairId}:${now}` };
+      entry.trashedAt = now;
+      delete entry.customerTimeline;
+      delete entry.chairTimeline;
+      moved++;
+    }
+    return { moved };
+  });
+});
+
+export const getChairLogTrash = callable(async (request) => {
+  requiredOwner(request);
+  const barberId = id(request.data?.barberId);
+  const chairId = id(request.data?.chairId);
+  const before = request.data?.before;
+  if (before && (!Number.isSafeInteger(before.time) || before.time < 0)) throw new HttpsError('invalid-argument', 'This link or request is invalid.');
+  if (before) id(before.id, 240);
+  const rows = await listTimeline(barberId, 'logTrash', 'chairTimeline', `${chairId}:`, logPageSize + 1, true, before);
+  const unexpired = rows.filter(({ value }) => value.expiresAt > Date.now());
+  const page = unexpired.slice(0, logPageSize);
+  const entries = await Promise.all(page.map(async ({ id, value }) => {
+    const entry = await read(`${shopPath(barberId)}/${value.collection}/${value.entryId}`);
+    return entry?.trashedAt ? { ...activityView(id, entry), collection: value.collection, expiresAt: value.expiresAt } : null;
+  }));
+  const last = page.at(-1);
+  return { entries: entries.filter(Boolean), next: unexpired.length > logPageSize ? { id: last.id, time: last.value.expiresAt - trashRetention } : null };
+});
+
+export const restoreChairLog = callable(async (request) => {
+  requiredOwner(request);
+  const barberId = id(request.data?.barberId);
+  const chairId = id(request.data?.chairId);
+  const key = id(request.data?.trashId, 240);
+  return transactShop(barberId, (shop) => {
+    const item = shop.logTrash?.[key];
+    if (item?.chairId !== chairId || item.expiresAt <= Date.now()) throw new HttpsError('not-found', 'This log entry is no longer in Trash.');
+    const entry = requiredRecord(shop[item.collection]?.[item.entryId], 'This log entry could not be found.');
+    delete entry.trashedAt;
+    entry.chairTimeline = `${entry.chairId}:${entry.status}:${logTime(entry)}`;
+    if (entry.customerId) entry.customerTimeline = `${entry.customerId}:${entry.createdAt}`;
+    delete shop.logTrash[key];
+    return { ok: true };
+  });
+});
+
+async function purgeChairTrash(barberId, cutoff) {
+  const queue = ref(`${shopPath(barberId)}/logTrash`);
+  for (;;) {
+    const snapshot = await queue.orderByChild('expiresAt').endAt(cutoff).limitToFirst(200).get();
+    const expired = Object.keys(snapshot.val() ?? {});
+    if (!expired.length) return;
+    await transactShop(barberId, (shop) => {
+      for (const key of expired) {
+        const item = shop.logTrash?.[key];
+        if (!item || item.expiresAt > cutoff) continue;
+        delete shop[item.collection]?.[item.entryId];
+        delete shop.logTrash[key];
+      }
+    });
+    if (expired.length < 200) return;
+  }
 }
 
 async function listConfirmedLogVisits(barberId, chairId, kind, before) {
@@ -717,7 +818,7 @@ export const getChairLog = callable(async (request) => {
   const collection = request.data?.collection ?? 'visits';
   const kind = request.data?.kind ?? null;
   const before = request.data?.before;
-  if (!['visits', 'reservations'].includes(collection) ||
+  if (!logCollections.includes(collection) ||
       (kind !== null && (collection !== 'visits' || !['visit', 'reward'].includes(kind))) ||
       (before && (!Number.isSafeInteger(before.time) || before.time < 0))) {
     throw new HttpsError('invalid-argument', 'This link or request is invalid.');
@@ -745,7 +846,8 @@ export const getChairLog = callable(async (request) => {
   const last = page.at(-1);
   return {
     chair: chairLogSummary(barberId, chairId, requiredRecord(shop, 'This barber could not be found.'), chair, deletedAt),
-    entries: page.map(({ id, value }) => ({ ...activityView(id, value), contact: contacts.get(value.customerId) ?? '' })),
+    entries: page.map(({ id, value }) => ({ ...activityView(id, value), contact: contacts.get(value.customerId) ?? '',
+      ...(identity ? {} : { canTrash: canTrashEntry(value, collection, Date.now()) }) })),
     next: ranked.length > logPageSize ? { id: last.id, time: last.time } : null,
   };
 });
@@ -777,4 +879,138 @@ export const getChairCustomerNumbers = callable(async (request) => {
     if (phone && !byPhone.has(phone)) byPhone.set(phone, { name: name ?? '', phone });
   }
   return [...byPhone.values()];
+});
+
+function accountIdentities(user) {
+  const identities = [];
+  if (user.emailVerified && validEmail(user.email)) identities.push(emailKey(user.email));
+  if (validPhone(user.phoneNumber)) identities.push(user.phoneNumber);
+  return identities;
+}
+
+function protectedAccount(user) {
+  return user.email?.toLowerCase() === ownerEmail.value().trim().toLowerCase();
+}
+
+async function managedAccount(request) {
+  requiredOwner(request);
+  const uid = request.data?.uid;
+  if (typeof uid !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(uid)) throw new HttpsError('invalid-argument', 'This link or request is invalid.');
+  if (uid === request.auth.uid) throw new HttpsError('permission-denied', 'The owner account is protected.');
+  let user;
+  try { user = await getAuth(app).getUser(uid); }
+  catch (error) {
+    if (error.code !== 'auth/user-not-found') throw error;
+  }
+  if (user && protectedAccount(user)) throw new HttpsError('permission-denied', 'The owner account is protected.');
+  return { uid, user };
+}
+
+export const listAccounts = callable(async (request) => {
+  requiredOwner(request);
+  const cursor = request.data?.next;
+  if (cursor != null && (typeof cursor !== 'string' || !cursor || cursor.length > 8000)) {
+    throw new HttpsError('invalid-argument', 'This link or request is invalid.');
+  }
+  const { users, pageToken } = await getAuth(app).listUsers(30, cursor ?? undefined);
+  const accounts = await Promise.all(users.map(async (user) => {
+    const owner = protectedAccount(user);
+    const [name, assignments, deletion] = await Promise.all([
+      read(`profiles/${user.uid}/name`), Promise.all(accountIdentities(user).map(assignedChairs)), read(`accountDeletions/${user.uid}`),
+    ]);
+    const [manager] = assignments.flat();
+    return { uid: user.uid, name: name || manager?.managerName || user.displayName || '', email: user.email ?? '', phone: user.phoneNumber ?? '',
+      role: owner ? 'owner' : manager ? 'manager' : 'customer', protected: owner, pendingDeletion: Boolean(deletion) };
+  }));
+  return { accounts, next: pageToken ?? null };
+});
+
+function detachAccountRoles(database, user) {
+  const identities = new Set(accountIdentities(user));
+  for (const identity of identities) {
+    if (database.managerAssignments) delete database.managerAssignments[identity];
+  }
+  for (const shop of Object.values(database.shops ?? {})) {
+    for (const chair of Object.values(shop.chairs ?? {})) {
+      if (!identities.has(managerKey(chair))) continue;
+      delete chair.managerEmail;
+      delete chair.managerPhone;
+      delete chair.managerName;
+    }
+  }
+}
+
+function eraseCustomerData(database, uid, now) {
+  if (database.profiles) delete database.profiles[uid];
+  for (const shop of Object.values(database.shops ?? {})) {
+    if (shop.cards) delete shop.cards[uid];
+    for (const [key, visit] of Object.entries(shop.visits ?? {})) {
+      if (visit.customerId !== uid) continue;
+      if (visit.status === 'pending') finishVisit(shop, key, visit, 'declined', now);
+      delete visit.customerId;
+      delete visit.customerTimeline;
+      delete visit.customerName;
+    }
+    for (const reservation of Object.values(shop.reservations ?? {})) {
+      if (reservation.customerId !== uid) continue;
+      if (reservation.status === 'pending' || (reservation.status === 'approved' && (reservation.scheduledAt ?? reservation.requestedAt) > now)) {
+        declineReservation(reservation, now);
+        delete reservation.scheduledAt;
+      }
+      delete reservation.customerId;
+      delete reservation.customerTimeline;
+      delete reservation.customerName;
+    }
+    if (shop.locks) delete shop.locks[uid];
+  }
+}
+
+export const resetAccountRole = callable(async (request) => {
+  const { user } = await managedAccount(request);
+  requiredRecord(user, 'This account could not be found.');
+  return transactRecord(ref(), (database) => {
+    detachAccountRoles(database, user);
+    return { ok: true };
+  }, { allowEmpty: true });
+});
+
+export const deleteAccount = callable(async (request) => {
+  const { uid, user } = await managedAccount(request);
+  if (!user && !(await read(`accountDeletions/${uid}`))) return { ok: true };
+  const now = Date.now();
+  await transactRecord(ref(), (database) => {
+    const deletions = database.accountDeletions ??= {};
+    deletions[uid] ??= { startedAt: now };
+    if (user) detachAccountRoles(database, user);
+    eraseCustomerData(database, uid, now);
+    return { ok: true };
+  }, { allowEmpty: true });
+  try {
+    await getAuth(app).deleteUser(uid);
+  } catch (error) {
+    if (error.code !== 'auth/user-not-found') {
+      console.error('Firebase Authentication account deletion failed.', error.code);
+      throw new HttpsError('unavailable', 'The account is blocked. Try Delete account again to finish.');
+    }
+  }
+  await ref(`accountDeletions/${uid}/expiresAt`).set(Date.now() + 2 * 3_600_000);
+  return { ok: true };
+});
+
+export const purgeExpiredTrash = onSchedule({ region: 'europe-west1', schedule: 'every 60 minutes', maxInstances: 1 }, async () => {
+  const cutoff = Date.now();
+  const [directory, deletions] = await Promise.all([read('directory'),
+    ref('accountDeletions').orderByChild('expiresAt').startAt(1).endAt(cutoff).get()]);
+  for (const barberId of Object.keys(directory ?? {})) await purgeChairTrash(barberId, cutoff);
+
+  const expired = Object.keys(deletions.val() ?? {});
+  if (expired.length) await transactRecord(ref(), (database) => {
+    for (const uid of expired) {
+      const entry = database.accountDeletions?.[uid];
+      if (!entry?.expiresAt || entry.expiresAt > cutoff) continue;
+      // An in-flight operation may have started before we blocked this UID.
+      eraseCustomerData(database, uid, cutoff);
+      delete database.accountDeletions[uid];
+    }
+  });
 });

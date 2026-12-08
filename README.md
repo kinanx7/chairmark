@@ -52,6 +52,8 @@ Install Node.js 24.12 or newer and run `npm ci` and `npm run dev`. Open the URL 
 - **Log** shows chair status, visits, rewards, and reservations, along with customer names and verified contact information where available. The owner can see all chairs, including archived ones. Managers can see only chairs currently assigned to them.
 - In the manager’s **Log**, **Confirmed visits** shows customer check-in dates and times. **Reservations** shows whether a reservation was confirmed or declined. **Free haircuts** shows completed redemptions in green.
 - In the owner's **Log**, select a chair and click **Get customer numbers**. The list contains one entry per verified customer mobile number from confirmed visits at that chair. **Copy names and numbers** copies the alphabetized list with one contact per line.
+- In the owner’s **Log**, **Move to Trash** removes one completed entry and **Clear log** removes completed entries for the selected chair and activity type. Open **Trash** and select the chair to restore an entry within 30 days. The scheduled Firebase cleanup permanently removes expired entries. Pending requests, upcoming appointments, and earned loyalty credits stay active.
+- In **Account manager**, **Reset role** removes a manager’s chair assignments and returns the account to customer access. **Delete account** removes the login, profile, and loyalty credits, cancels upcoming bookings, and removes identifying details from past logs. The account holder can register again with the same email or phone number.
 
 ## Security rules
 

@@ -1,6 +1,7 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Scissors, X } from 'lucide-react';
 import { useI18n } from './i18n';
+import { callableMessage } from './model';
 
 export function Brand() {
   const { t } = useI18n();
@@ -31,4 +32,31 @@ export function Modal({ title, children, close, className = '' }) {
 export function Feedback({ children, error = false }) {
   const { t } = useI18n();
   return children ? <p className={`feedback ${error ? 'error' : ''}`} role={error ? 'alert' : 'status'}>{t(children)}</p> : null;
+}
+
+export function ConfirmAction({ title, message, action, confirm, close, children }) {
+  const { t } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function submit(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try { await confirm(); }
+    catch (cause) { setError(callableMessage(cause)); }
+    finally { setBusy(false); }
+  }
+
+  return <Modal title={t(title)} close={() => { if (!busy) close(); }}>
+    {children}
+    <form className="stack-form" onSubmit={submit}>
+      <p>{t(message)}</p>
+      <Feedback error>{error}</Feedback>
+      <div className="modal-actions">
+        <Button variant="secondary" onClick={close} disabled={busy} autoFocus>{t('Cancel')}</Button>
+        <Button type="submit" variant="danger" disabled={busy}>{t(busy ? 'Please wait…' : action)}</Button>
+      </div>
+    </form>
+  </Modal>;
 }

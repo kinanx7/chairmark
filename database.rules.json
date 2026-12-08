@@ -2,10 +2,12 @@
   "rules": {
     ".read": false,
     ".write": false,
+    "accountDeletions": { ".indexOn": ["expiresAt"] },
     "shops": {
       "$barberId": {
         "visits": { ".indexOn": ["customerTimeline", "chairTimeline"] },
-        "reservations": { ".indexOn": ["customerTimeline", "chairTimeline"] }
+        "reservations": { ".indexOn": ["customerTimeline", "chairTimeline"] },
+        "logTrash": { ".indexOn": ["chairTimeline", "expiresAt"] }
       }
     }
   }
