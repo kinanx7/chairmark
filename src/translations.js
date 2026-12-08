@@ -248,6 +248,8 @@ export const translations = {
   'Google receives your phone number to send the code and help prevent abuse.': ['تتلقى Google رقم جوالك لإرسال الرمز والمساعدة في منع إساءة الاستخدام.', 'কোড পাঠানো ও অপব্যবহার ঠেকাতে Google আপনার ফোন নম্বর পায়।'],
   'Verify code': ['التحقّق من الرمز', 'কোড যাচাই করুন'],
   'Send SMS code': ['إرسال رمز برسالة نصية', 'এসএমএস কোড পাঠান'],
+  'We couldn’t send an SMS code to this number. Try again later or continue with email.': ['تعذّر إرسال رمز برسالة نصية إلى هذا الرقم. حاول لاحقًا أو تابع بالبريد الإلكتروني.', 'এই নম্বরে এসএমএস কোড পাঠানো যায়নি। পরে আবার চেষ্টা করুন অথবা ইমেইল দিয়ে চালিয়ে যান।'],
+  'Continue with email': ['المتابعة بالبريد الإلكتروني', 'ইমেইল দিয়ে চালিয়ে যান'],
   'Change number or resend code': ['تغيير الرقم أو إعادة إرسال الرمز', 'নম্বর বদলান বা কোড আবার পাঠান'],
   'That code did not match. Check the SMS and try again.': ['الرمز غير مطابق. راجع الرسالة النصية وحاول مجددًا.', 'কোডটি মেলেনি। এসএমএস দেখে আবার চেষ্টা করুন।'],
   'The SMS code expired. Request another code.': ['انتهت صلاحية الرمز. اطلب رمزًا جديدًا.', 'এসএমএস কোডের মেয়াদ শেষ। নতুন কোড চান।'],

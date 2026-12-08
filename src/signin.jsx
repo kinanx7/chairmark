@@ -10,6 +10,8 @@ import { LanguageSelect, useI18n } from './i18n';
 import { Brand, Button, Feedback, PhoneInput } from './ui';
 
 const passwordRequirements = 'Use at least 8 characters and one uppercase letter.';
+const smsUnavailable = 'We couldn’t send an SMS code to this number. Try again later or continue with email.';
+const smsSendErrors = new Set(['auth/error-code:-39', 'auth/error-code:39', 'auth/internal-error']);
 const authErrorText = {
   'auth/invalid-verification-code': 'That code did not match. Check the SMS and try again.',
   'auth/code-expired': 'The SMS code expired. Request another code.',
@@ -83,6 +85,7 @@ export function AuthPage({ scanCode, clearChairLink, call, reportVerification })
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [chair, setChair] = useState(null);
+  const [captchaVersion, setCaptchaVersion] = useState(0);
   const verifier = useRef(null);
   const emailMode = method === 'email';
   const signingUp = emailMode && mode === 'signUp';
@@ -101,6 +104,12 @@ export function AuthPage({ scanCode, clearChairLink, call, reportVerification })
   }, [scanCode, clearChairLink, call]);
 
   useEffect(() => () => verifier.current?.clear(), []);
+
+  function resetPhoneVerifier() {
+    verifier.current?.clear();
+    verifier.current = null;
+    setCaptchaVersion((current) => current + 1);
+  }
 
   async function submitEmail(form) {
     const address = email.trim().toLowerCase();
@@ -132,10 +141,15 @@ export function AuthPage({ scanCode, clearChairLink, call, reportVerification })
       return;
     }
     const number = normalizePhone(phone);
-    verifier.current ??= new RecaptchaVerifier(auth, 'sms-recaptcha', { size: 'invisible', badge: 'inline' });
-    const result = await signInWithPhoneNumber(auth, number, verifier.current);
-    setVerifiedNumber(number);
-    setConfirmation(result);
+    try {
+      verifier.current ??= new RecaptchaVerifier(auth, 'sms-recaptcha', { size: 'invisible', badge: 'inline' });
+      const result = await signInWithPhoneNumber(auth, number, verifier.current);
+      setVerifiedNumber(number);
+      setConfirmation(result);
+    } catch (cause) {
+      resetPhoneVerifier();
+      throw cause;
+    }
   }
 
   async function submit(event) {
@@ -148,7 +162,9 @@ export function AuthPage({ scanCode, clearChairLink, call, reportVerification })
     try {
       if (emailMode) await submitEmail(form);
       else await submitPhone(form);
-    } catch (cause) { setError(authMessage(cause)); }
+    } catch (cause) {
+      setError(!emailMode && !confirmation && smsSendErrors.has(cause.code) ? smsUnavailable : authMessage(cause));
+    }
     finally { setBusy(false); }
   }
 
@@ -195,8 +211,15 @@ export function AuthPage({ scanCode, clearChairLink, call, reportVerification })
       </button>
       {mode === 'signIn' && <button className="text-button" disabled={busy} onClick={() => changeMode('reset')}>{t('Forgot password?')}</button>}
     </div>}
-    {!emailMode && confirmation && <button className="text-button" disabled={busy} onClick={() => { setConfirmation(null); setError(''); }}>{t('Change number or resend code')}</button>}
-    <div id="sms-recaptcha" className="sms-recaptcha" hidden={emailMode} />
+    {!emailMode && error === smsUnavailable && <div className="auth-links">
+      <button type="button" className="text-button" onClick={() => { setMethod('email'); changeMode('signIn'); }}>{t('Continue with email')}</button>
+    </div>}
+    {!emailMode && confirmation && <button className="text-button" disabled={busy} onClick={() => {
+      setConfirmation(null);
+      setError('');
+      resetPhoneVerifier();
+    }}>{t('Change number or resend code')}</button>}
+    <div key={captchaVersion} id="sms-recaptcha" className="sms-recaptcha" hidden={emailMode} />
   </AuthLayout>;
 }
 
