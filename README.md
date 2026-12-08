@@ -10,7 +10,7 @@ Install Node.js 24.12 or newer and run `npm ci` and `npm run dev`. Open the URL 
 2. In **Barbers & chairs**, add a barber, set up a chair, and assign its manager by email address or Saudi mobile number.
 3. Open **Edit chair** to set how many approved visits earn a free haircut at that chair. **Loyalty settings** sets the default for new chairs.
 4. Open **QR code → Print chair sign** to print the barber and chair details with the check-in code. Print from the published site or enter its HTTPS URL in the local QR dialog. Customers can use their phone camera or the **Scan QR code** button in the app.
-5. Use **Awaiting payment** or **Paid** on a chair to record a payment and start a new 30-day term. **Set days** starts a new term for the number of days you enter. The button turns red when the term expires. Use **Suspend** to pause new check-ins and free haircut requests for that chair. The chair manager sees a renewal alert. Recording a payment reactivates the same printed QR code.
+5. Use **Awaiting payment** or **Paid** on a chair to record a payment and start a new 30-day term. **Set days** starts a new term for the number of days you enter. The button turns red when the term expires. Use **Suspend** to pause new check-ins, free haircut requests, and reservations for that chair. The chair manager sees a renewal alert. Recording a payment reactivates the same printed QR code.
 
 ## Deploy to Firebase and GitHub Pages
 
@@ -45,6 +45,18 @@ Install Node.js 24.12 or newer and run `npm ci` and `npm run dev`. Open the URL 
 - A reward request uses the target in force when the customer submits it. Confirmation spends those credits once. Existing visit credits stay available when the target changes.
 - Chairs without managers still have a printable QR code. Customer check-ins open once a manager is assigned. Reassigning a chair transfers its pending requests to the new manager.
 - Deleting a chair or barber deactivates its QR codes and declines pending requests. Completed visits remain in customer history.
+- Customers can reserve a time from a chair QR or choose an available chair from **My visits**. The manager can accept the requested time, choose another time when accepting, or decline. Times use Saudi Arabia time. An accepted reservation appears under **Reservations** and earns a visit credit after the usual check-in and approval.
+- Opening a chair QR after signing in saves that chair to **Saved chairs**, even before a check-in. Customers can tap a saved chair to book. ChairMark also adds chairs it can identify from existing visit and reservation history.
+- Managers can open **Show chair QR** for the selected assigned chair to display or reprint its check-in sign.
+- **Log** shows chair status, visits, rewards, and reservations, along with customer names and verified contact information where available. The owner can see all chairs, including archived ones. Managers can see only chairs currently assigned to them.
+
+## Wallet passes
+
+In **Loyalty settings → Wallet reminders**, set the default message. Use **Edit chair** for a chair-specific message and **Wallet location** under the barber to set shop coordinates. The owner can enter coordinates or use their phone's location while at the shop.
+
+To enable **Add to Apple Wallet** on the chair QR screen, register an Apple Pass Type ID and obtain the matching Pass Type ID signing certificate and Apple Worldwide Developer Relations (WWDR) intermediate certificate. Set the four optional `CHAIRMARK_APPLE_*` variables in `functions/.env.<project-id>`. Store a JSON secret in Google Secret Manager with `wwdr`, `signerCert`, and `signerKey` as PEM strings, the optional `signerKeyPassphrase`, and `ticketKey` as a random 32-byte value encoded in base64. Grant Secret Manager Secret Accessor on that secret to the Firebase Functions runtime service account and deploy the functions. Keep the same ticket key when renewing the certificate so downloads keep the same pass serial. [Apple identifiers and certificates](https://developer.apple.com/help/account/capabilities/create-wallet-identifiers-and-certificates) · [Grant secret access](https://cloud.google.com/secret-manager/docs/manage-access-to-secrets)
+
+The pass shows the balance, reward target and reminder message at download time. Customers can add the pass again from the same chair to refresh those details. Apple Wallet decides when to surface the saved pass near the shop based on device settings. Samsung Wallet provisioning requires an approved partner account and a configured Wallet card. [Apple Wallet location relevance](https://developer.apple.com/documentation/walletpasses/showing-a-pass-on-the-lock-screen) · [Samsung partner setup](https://developer.samsung.com/wallet/GetStarted/IntegrationAtAGlance.html)
 
 ## Security rules
 

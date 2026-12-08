@@ -1,26 +1,43 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { onIdTokenChanged, signOut } from 'firebase/auth';
-import { CalendarDays, Gift, LayoutGrid, LogOut, Scissors, Store } from 'lucide-react';
+import { CalendarDays, ClipboardList, Gift, LayoutGrid, LogOut, Scissors, Store } from 'lucide-react';
 import '@fontsource-variable/dm-sans';
 import '@fontsource-variable/manrope';
 import '@fontsource-variable/noto-sans-arabic';
 import '@fontsource-variable/noto-sans-bengali';
 import { auth, liveCall } from './firebase';
 import { AuthPage, VerifyEmail } from './signin';
-import { Owner, OwnerDialog } from './owner';
+import { ChairQrDialog, Owner, OwnerDialog } from './owner';
 import { Customer, Manager } from './visits';
-import { Brand, Button } from './ui';
+import { Brand, Button, Modal } from './ui';
 import { LanguageProvider, LanguageSelect, useI18n } from './i18n';
 import './styles.css';
 
+const ChairLog = lazy(() => import('./log').then((module) => ({ default: module.ChairLog })));
 const scanCode = new URLSearchParams(location.search).get('chair');
 const navigation = {
   overview: { label: 'Overview', icon: LayoutGrid },
   barbers: { label: 'Barbers & chairs', icon: Store },
   loyalty: { label: 'Loyalty settings', icon: Gift },
+  log: { label: 'Log', icon: ClipboardList },
 };
+const managerNavigation = { overview: { label: 'Visit requests', icon: LayoutGrid }, log: navigation.log };
 const roles = { owner: 'Owner', manager: 'Chair manager', customer: 'Customer' };
+
+function AccountDetails({ account, name, data, close }) {
+  const { t } = useI18n();
+  return <Modal title={t('Account details')} close={close}>
+    <dl className="profile-details">
+      <div><dt>{t('Full name')}</dt><dd><bdi>{name}</bdi></dd></div>
+      <div><dt>{t('Role')}</dt><dd>{t(roles[data.role])}</dd></div>
+      {account.email && <div><dt>{t('Email address')}</dt><dd><bdi dir="ltr">{account.email}</bdi></dd></div>}
+      {account.phoneNumber && <div><dt>{t('Mobile number')}</dt><dd><bdi dir="ltr">{account.phoneNumber}</bdi></dd></div>}
+      {data.role === 'manager' && <div><dt>{t('Assigned chairs')}</dt><dd><ul>{data.chairs.map((chair) =>
+        <li key={chair.id}><bdi>{chair.barberName}</bdi> · <bdi>{chair.name}</bdi></li>)}</ul></dd></div>}
+    </dl>
+  </Modal>;
+}
 
 function App() {
   const { t, locale } = useI18n();
@@ -37,7 +54,7 @@ function App() {
   useEffect(() => {
     localStorage.removeItem('chairmark-demo-v1');
     return auth ? onIdTokenChanged(auth, (account) => setUser(account ? {
-      uid: account.uid, email: account.email, emailVerified: account.emailVerified,
+      uid: account.uid, email: account.email, emailVerified: account.emailVerified, phoneNumber: account.phoneNumber,
     } : null)) : undefined;
   }, []);
 
@@ -97,33 +114,38 @@ function App() {
   </> : <p>{t('Loading your account…')}</p>}<LanguageSelect /></div>;
 
   const activeRole = data.role;
-  const breadcrumb = activeRole === 'owner' ? navigation[screen].label : activeRole === 'manager' ? 'Visit requests' : 'My visits';
   const owner = activeRole === 'owner';
-  const initials = owner ? 'KR' : (data.name || roles[activeRole]).split(' ').slice(0, 2).map((part) => part[0]).join('').toUpperCase();
+  const menu = owner ? navigation : activeRole === 'manager' ? managerNavigation : null;
+  const section = menu && Object.hasOwn(menu, screen) ? screen : 'overview';
+  const breadcrumb = menu ? menu[section].label : 'My visits';
+  const accountName = owner ? 'Kinan Rahal' : data.name || t(roles[activeRole]);
+  const initials = accountName.split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
+  const managerQr = activeRole === 'manager' && dialog?.type === 'manager-qr' && data.chairs.find((chair) => chair.id === dialog.chairId && chair.code);
+  const closeDialog = () => setDialog(null);
   const date = new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'long', timeZone: 'Asia/Riyadh' }).format(new Date());
   const workspace = { owner: 'Owner workspace', manager: 'Manager workspace', customer: 'Customer workspace' }[activeRole];
 
   return <div className="shell">
     <a className="skip" href="#main">{t('Skip to content')}</a>
-    <aside className={`sidebar${owner ? '' : ' single-section'}`}>
+    <aside className={`sidebar${menu ? '' : ' single-section'}`}>
       <div className="sidebar-brand"><Brand /></div>
       <div className="nav-area">
         <p className="nav-label">{t('WORKSPACE')}</p>
         <nav aria-label={t('Workspace')}>
-          {owner ? Object.entries(navigation).map(([key, item]) => <button key={key} type="button" className={`nav-item ${screen === key ? 'selected' : ''}`}
-            aria-current={screen === key ? 'page' : undefined} onClick={() => navigate(key)}><item.icon size={19} />{t(item.label)}</button>) :
-            <span className="nav-item selected" aria-current="page">{activeRole === 'manager' ? <LayoutGrid size={19} /> : <Gift size={19} />}{t(breadcrumb)}</span>}
+          {menu ? Object.entries(menu).map(([key, item]) => <button key={key} type="button" className={`nav-item ${section === key ? 'selected' : ''}`}
+            aria-current={section === key ? 'page' : undefined} onClick={() => navigate(key)}><item.icon size={19} />{t(item.label)}</button>) :
+            <span className="nav-item selected" aria-current="page"><Gift size={19} />{t(breadcrumb)}</span>}
         </nav>
       </div>
       <div className="sidebar-bottom">
         <div className="account">
-          <span className="avatar">{initials}</span>
-          <div><strong><bdi>{owner ? 'Kinan Rahal' : data.name || t(roles[activeRole])}</bdi></strong><small>{t(roles[activeRole])}</small></div>
+          <button type="button" className="avatar" aria-label={t('Account details')} title={t('Account details')} aria-haspopup="dialog" onClick={() => setDialog({ type: 'account' })}>{initials}</button>
+          <div><strong><bdi>{accountName}</bdi></strong><small>{t(roles[activeRole])}</small></div>
           <button type="button" className="icon-button logout" aria-label={t('Sign out')} title={t('Sign out')} onClick={logOut}><LogOut size={17} /></button>
         </div>
       </div>
     </aside>
-    <div className={`workspace${owner ? '' : ' single-section'}`}>
+    <div className={`workspace${menu ? '' : ' single-section'}`}>
       <header className="topbar">
         <div className="breadcrumb"><span>{t(workspace)}</span><span className="crumb-divider">/</span><strong>{t(breadcrumb)}</strong></div>
         <div className="top-actions">
@@ -133,13 +155,18 @@ function App() {
       </header>
       <main id="main" className="main">
         {error && <p className="feedback error" role="alert">{t(error)}</p>}
-        {owner && <Owner data={data} screen={screen} setScreen={navigate} open={setDialog} date={date} call={liveCall} refresh={refresh} notify={setNotice} />}
-        {activeRole === 'manager' && <Manager data={data} call={liveCall} refresh={refresh} notify={setNotice} />}
+        {section === 'log' && <Suspense fallback={<p role="status">{t('Loading chair history…')}</p>}><ChairLog key={activeRole} call={liveCall} /></Suspense>}
+        {owner && section !== 'log' && <Owner data={data} screen={section} setScreen={navigate} open={setDialog} date={date} call={liveCall} refresh={refresh} notify={setNotice} />}
+        {activeRole === 'manager' && section !== 'log' && <Manager data={data} call={liveCall} refresh={refresh} notify={setNotice}
+          showQr={(chairId) => setDialog({ type: 'manager-qr', chairId })} />}
         {activeRole === 'customer' && <Customer data={data} code={scanCode} call={liveCall} refresh={refresh} notify={setNotice} />}
         <footer className="main-footer"><Scissors size={14} /> <span>ChairMark</span><span className="footer-divider" /> {t('Barber loyalty')}</footer>
       </main>
     </div>
-    {dialog && <OwnerDialog dialog={dialog} close={() => setDialog(null)} call={liveCall} refresh={refresh} notify={setNotice} />}
+    {dialog?.type === 'account' && <AccountDetails account={user} name={accountName} data={data} close={closeDialog} />}
+    {managerQr && <ChairQrDialog shop={{ name: managerQr.barberName }} chair={managerQr} close={closeDialog} notify={setNotice} />}
+    {owner && dialog && dialog.type !== 'account' && dialog.type !== 'manager-qr' &&
+      <OwnerDialog dialog={dialog} close={closeDialog} call={liveCall} refresh={refresh} notify={setNotice} />}
     {notice && <div role="status" className="toast">{t(notice)}</div>}
   </div>;
 }

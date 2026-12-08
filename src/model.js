@@ -30,3 +30,5 @@ export function parseChairCode(value) {
 export const formatDate = (timestamp, locale) => new Intl.DateTimeFormat(locale, {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Riyadh',
 }).format(timestamp);
+
+export const callableMessage = (error) => error.message.replace(/ \[\d{3}\]$/, '');

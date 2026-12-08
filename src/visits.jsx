@@ -1,8 +1,10 @@
 import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { Armchair, Camera, Check, CirclePause, ClipboardList, Clock3, Gift, QrCode, RefreshCw, Scissors, X } from 'lucide-react';
-import { formatDate } from './model';
+import { Armchair, CalendarDays, Camera, Check, CirclePause, ClipboardList, Clock3, Gift, QrCode, RefreshCw, Scissors, X } from 'lucide-react';
+import { callableMessage, formatDate } from './model';
 import { Button, Feedback } from './ui';
 import { useI18n } from './i18n';
+import { ActivityStatus, ReservationDialog, Reservations } from './reservations';
+import { AppleWalletButton } from './wallet';
 
 const ChairScanner = lazy(() => import('./scanner').then((module) => ({ default: module.ChairScanner })));
 const chairPaused = 'Check-ins are paused at this chair.';
@@ -34,10 +36,24 @@ function ProfileForm({ chair, call, refresh }) {
   </section>;
 }
 
-function CheckIn({ code, chair, chairError, data, call, refresh, notify }) {
+function RewardProgress({ available, target }) {
   const { t, number } = useI18n();
+  const progress = Math.min(available, target);
+  const ready = available >= target;
+  return <div className="reward-progress">
+    <div className="reward-progress-label"><Gift size={19} aria-hidden="true" /><strong>{t(ready ? 'Free haircut ready' : 'Free haircut progress')}</strong></div>
+    <div className="reward-meter" role="progressbar" aria-label={t('Free haircut progress')} aria-valuemin={0} aria-valuemax={target} aria-valuenow={progress}>
+      <span style={{ width: `${progress / target * 100}%` }} />
+    </div>
+    <p>{t('{count} of {target} confirmed visits', { count: number(progress), target: number(target) })}</p>
+  </div>;
+}
+
+function CheckIn({ code, chair, chairError, data, call, refresh, notify }) {
+  const { t } = useI18n();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [booking, setBooking] = useState(false);
   const [sentId, setSentId] = useState(null);
   const requestId = useRef(null);
 
@@ -70,17 +86,20 @@ function CheckIn({ code, chair, chairError, data, call, refresh, notify }) {
       <h2>{chair ? <><bdi>{chair.barberName}</bdi> · <bdi>{chair.chairName}</bdi></> : t('Chair check-in')}</h2>
       {chair && !chair.suspended && <p className="muted">{t(chair.available ? 'Ask your chair manager to confirm this visit.' : 'This chair is waiting for a manager assignment.')}</p>}
       {!chair && !chairError && <p className="muted">{t('Finding this chair…')}</p>}
-      {chair?.available && <p className="checkin-target">{t('{available} of {target} visit credits for a free haircut at this chair.', {
-        available: number(available), target: number(target),
-      })}</p>}
       {sentId && <Feedback>{status === 'approved' ? 'Your request was confirmed.' : status === 'declined' ?
         'The chair manager declined this request.' : 'Sent to the chair manager. Check your activity below for the result.'}</Feedback>}
       <Feedback error>{chair?.suspended ? chairPaused : chairError || error}</Feedback>
     </div>
-    {chair?.available && !sentId && <div className="checkin-actions">
-      <Button onClick={() => request('visit')} disabled={busy}><Check size={17} />{t('Check in')}</Button>
-      {available >= target && <Button variant="reward" onClick={() => request('reward')} disabled={busy}><Gift size={17} />{t('Use free haircut')}</Button>}
-    </div>}
+    {chair?.available && <>
+      <Button className="reserve-action" onClick={() => setBooking(true)}><CalendarDays size={18} />{t('Reserve a time')}</Button>
+      <RewardProgress available={available} target={target} />
+      <div className="checkin-actions">
+        {!sentId && <Button onClick={() => request('visit')} disabled={busy}><Check size={17} />{t('Check in')}</Button>}
+        {!sentId && available >= target && <Button variant="reward" onClick={() => request('reward')} disabled={busy}><Gift size={17} />{t('Use free haircut')}</Button>}
+        {chair.appleWallet && <AppleWalletButton code={code} call={call} />}
+      </div>
+    </>}
+    {booking && chair?.available && <ReservationDialog code={code} chair={chair} close={() => setBooking(false)} call={call} refresh={refresh} notify={notify} />}
   </section>;
 }
 
@@ -92,18 +111,37 @@ function Activity({ visits }) {
       {visits.map((visit) => <li key={visit.id}>
         <span className="chair-icon">{visit.kind === 'reward' ? <Gift size={19} /> : <Armchair size={19} />}</span>
         <div><strong><bdi>{visit.barberName}</bdi> · <bdi>{visit.chairName}</bdi></strong><small>{t(visit.kind === 'reward' ? 'Free haircut' : 'Visit')} · {formatDate(visit.createdAt, locale)}</small></div>
-        <span className={`status-pill ${visit.status === 'approved' ? 'green' : visit.status === 'pending' ? 'amber' : 'neutral'}`}><i />
-          {t(visit.status === 'approved' ? 'Confirmed' : visit.status === 'pending' ? 'Pending' : 'Declined')}</span>
+        <ActivityStatus status={visit.status} />
       </li>)}
     </ul> : <p className="empty-state">{t('Your check-in activity will appear here.')}</p>}
+  </section>;
+}
+
+function SavedChairs({ chairs, error, book }) {
+  const { t } = useI18n();
+  return <section className="customer-balances" aria-labelledby="saved-chairs-title">
+    <h2 id="saved-chairs-title">{t('Saved chairs')}</h2>
+    <Feedback error>{error}</Feedback>
+    {chairs.length ? <ul className="balance-grid saved-chair-list">{chairs.map((chair) => <li key={chair.chairId}>
+      <button type="button" className="panel saved-chair" onClick={() => book(chair)} disabled={!chair.available}>
+        <span className="chair-icon"><Armchair size={21} aria-hidden="true" /></span>
+        <span className="saved-chair-details"><strong><bdi>{chair.barberName}</bdi></strong><small><bdi>{chair.chairName}</bdi></small></span>
+        <span className="saved-chair-action">{t(chair.available ? 'Book appointment' : 'Unavailable for booking')}</span>
+      </button>
+    </li>)}</ul> : <div className="panel empty-state">{t('Scan a chair QR code to save it for future bookings.')}</div>}
   </section>;
 }
 
 export function Customer({ data, code, call, refresh, notify }) {
   const { t, number } = useI18n();
   const [scanning, setScanning] = useState(false);
+  const [booking, setBooking] = useState(null);
   const [chair, setChair] = useState(null);
   const [chairError, setChairError] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const savedChairs = data.savedChairs ?? [];
+  const scannedChairId = chair?.chairId;
+  const scanIsSaved = savedChairs.some((saved) => saved.chairId === scannedChairId);
 
   useEffect(() => {
     if (!code) return undefined;
@@ -120,6 +158,17 @@ export function Customer({ data, code, call, refresh, notify }) {
     return () => { active = false; };
   }, [call, code, data]);
 
+  useEffect(() => {
+    if (!scannedChairId || scanIsSaved) return undefined;
+    let active = true;
+    call('saveScannedChair', { code }).then(async () => {
+      if (!active) return;
+      setSaveError('');
+      await refresh();
+    }).catch((cause) => { if (active) setSaveError(callableMessage(cause)); });
+    return () => { active = false; };
+  }, [call, code, refresh, scannedChairId, scanIsSaved]);
+
   if (!data.name) return <><div className="page-heading"><div><h1>{t('Welcome to ChairMark')}</h1><p>{t('Your visits and free haircuts in one place.')}</p></div></div><ProfileForm chair={chair} call={call} refresh={refresh} /></>;
 
   return <>
@@ -127,11 +176,16 @@ export function Customer({ data, code, call, refresh, notify }) {
       {code && <Button variant="secondary" onClick={() => setScanning(true)}><Camera size={17} />{t('Scan QR code')}</Button>}
     </div>
     {code ? <CheckIn key={code} code={code} chair={chair} chairError={chairError} data={data} call={call} refresh={refresh} notify={notify} /> :
-      <section className="panel checkin-panel"><span className="metric-icon"><QrCode size={24} /></span><div className="checkin-copy"><h2>{t('Check in at your chair')}</h2>
-        <p className="muted">{t('Open your phone camera and scan the QR code at your barber’s chair.')}</p></div>
-        <Button onClick={() => setScanning(true)}><Camera size={18} />{t('Scan QR code')}</Button>
+      <section className="panel checkin-panel reservation-start"><span className="metric-icon"><CalendarDays size={24} /></span>
+        <div className="checkin-copy"><h2>{t('Book your next visit')}</h2><p className="muted">{t('Choose a chair and your preferred time.')}</p></div>
+        <div className="checkin-actions">
+          <Button className="reserve-action" onClick={() => setBooking({})}><CalendarDays size={18} />{t('Reserve a time')}</Button>
+          <Button variant="secondary" onClick={() => setScanning(true)}><Camera size={18} />{t('Scan QR code')}</Button>
+        </div>
       </section>}
     {scanning && <Suspense fallback={<p role="status">{t('Opening camera…')}</p>}><ChairScanner close={() => setScanning(false)} /></Suspense>}
+    {booking && <ReservationDialog chair={booking.chair} close={() => setBooking(null)} call={call} refresh={refresh} notify={notify} />}
+    <SavedChairs chairs={savedChairs} error={scanIsSaved ? '' : saveError} book={(chair) => setBooking({ chair })} />
     <section className="customer-balances" aria-labelledby="balance-title">
       <h2 id="balance-title">{t('My loyalty cards')}</h2>
       <div className="balance-grid">{data.cards.map((card) =>
@@ -142,11 +196,12 @@ export function Customer({ data, code, call, refresh, notify }) {
         </article>)}</div>
       {!data.cards.length && <div className="panel empty-state">{t('Your first confirmed visit will start a loyalty card.')}</div>}
     </section>
+    <Reservations entries={data.reservations} />
     <Activity visits={data.visits} />
   </>;
 }
 
-export function Manager({ data, call, refresh, notify }) {
+export function Manager({ data, call, refresh, notify, showQr }) {
   const { t, locale, number } = useI18n();
   const [selectedId, setSelectedId] = useState('');
   const [busy, setBusy] = useState('');
@@ -192,6 +247,7 @@ export function Manager({ data, call, refresh, notify }) {
         {data.chairs.length > 1 && <label className="chair-select">{t('Assigned chair')}<select value={chair.id} onChange={(event) => { setSelectedId(event.target.value); setError(''); }}>
           {data.chairs.map((item) => <option key={item.id} value={item.id}>{item.barberName} · {item.name}</option>)}
         </select></label>}
+        {chair.code && <Button variant="secondary" onClick={() => showQr(chair.id)}><QrCode size={17} />{t('Show chair QR')}</Button>}
       </div>
       <section className="panel activity">
         <div className="section-head"><div><h2>{t('Waiting for approval')}</h2><p>{t(chair.pending.length === 1 ? '{count} pending request' : '{count} pending requests', { count: number(chair.pending.length) })}</p></div><Clock3 size={22} className="muted" /></div>
@@ -203,6 +259,7 @@ export function Manager({ data, call, refresh, notify }) {
             <Button onClick={() => update(visit, 'approved')} disabled={refreshing || Boolean(busy)}><Check size={16} />{t(busy === visit.id ? 'Saving…' : 'Confirm')}</Button></div>
         </li>)}</ul> : <p className="empty-state">{t('You’re all caught up. New check-ins will appear here.')}</p>}
       </section>
+      <Reservations key={chair.id} entries={chair.reservations} chair={chair} call={call} refresh={refresh} notify={notify} />
       <Activity visits={chair.recent} />
     </>}
   </>;

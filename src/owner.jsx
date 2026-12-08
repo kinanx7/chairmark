@@ -1,9 +1,9 @@
 import React, { Fragment, useEffect, useState } from 'react';
 import { Armchair, CalendarDays, Camera, Check, ChevronDown, ChevronRight, CirclePause, ClipboardCheck, Copy, Download, ExternalLink, Gift, Pencil, Plus, Printer, QrCode, Scissors, Search, Store, Trash2, UserRound } from 'lucide-react';
-import QRCode from 'qrcode';
 import { chairLink, formatDate, normalizePhone } from './model';
 import { Brand, Button, Feedback, Modal, PhoneInput } from './ui';
 import { useI18n } from './i18n';
+import { WalletLocationDialog, WalletMessageSettings } from './wallet';
 
 const statuses = {
   active: { label: 'Active', className: 'green' },
@@ -134,6 +134,7 @@ function Directory({ barbers, threshold, open, full, call, refresh, notify }) {
                   <div className="chair-list-heading"><strong>{t('Chairs at {name}', { name: shop.name })}</strong>
                     <div className="chair-buttons">
                       <Button variant="secondary" onClick={() => open({ type: 'chair', shop, threshold })}><Plus size={16} />{t('Add chair')}</Button>
+                      <Button variant="secondary" onClick={() => open({ type: 'wallet-location', shop })}>{t('Wallet location')}</Button>
                       <Button variant="danger-quiet" onClick={() => open({ type: 'delete-barber', shop })}><Trash2 size={16} />{t('Delete barber')}</Button>
                     </div>
                   </div>
@@ -188,6 +189,7 @@ export function Owner({ data, screen, setScreen, open, date, call, refresh, noti
   if (screen === 'loyalty') return <>
     <div className="page-heading"><div><h1>{t('Loyalty settings')}</h1><p>{t('Set the reward target used when you add a chair.')}</p></div></div>
     <LoyaltySettings data={data} call={call} refresh={refresh} notify={notify} />
+    <WalletMessageSettings message={data.walletMessage} call={call} refresh={refresh} notify={notify} />
   </>;
   if (screen === 'barbers') return <>
     <div className="page-heading"><div><h1>{t('Barbers & chairs')}</h1><p>{t('Add barbers, assign chair managers, and generate check-in QR codes.')}</p></div></div>
@@ -232,7 +234,7 @@ function ChairQr({ shop, chair, notify }) {
   useEffect(() => {
     if (!link) return undefined;
     let active = true;
-    QRCode.toDataURL(link, { width: 960, margin: 4, errorCorrectionLevel: 'M' })
+    import('qrcode').then(({ default: QRCode }) => QRCode.toDataURL(link, { width: 960, margin: 4, errorCorrectionLevel: 'M' }))
       .then((dataUrl) => { if (active) setCodeImage({ link, image: dataUrl }); })
       .catch((cause) => { if (active) setError(cause.message); });
     return () => { active = false; };
@@ -244,8 +246,8 @@ function ChairQr({ shop, chair, notify }) {
   }
 
   return <div className="qr-content">
-    {chair.suspendedAt ? <Feedback error>Check-ins are paused at this chair.</Feedback> :
-      !chair.managerPhone && !chair.managerEmail && <Feedback>Assign a manager before customers can check in.</Feedback>}
+    {chair.suspendedAt || chair.suspended ? <Feedback error>Check-ins are paused at this chair.</Feedback> :
+      !chair.managerPhone && !chair.managerEmail && !chair.managerName && <Feedback>Assign a manager before customers can check in.</Feedback>}
     {local && <label className="qr-site">{t('Published website URL')}
       <input type="url" className="qr-link" dir="ltr" placeholder="https://your-name.github.io/your-repo/" value={site} onChange={(event) => {
         const value = event.target.value;
@@ -280,6 +282,11 @@ function ChairQr({ shop, chair, notify }) {
       {link && <a className="button quiet" href={link} target="_blank" rel="noreferrer"><ExternalLink size={16} />{t('Open check-in')}</a>}
     </div>
   </div>;
+}
+
+export function ChairQrDialog({ shop, chair, close, notify }) {
+  const { t } = useI18n();
+  return <Modal title={t('Chair QR code')} className="chair-qr-dialog" close={close}><ChairQr shop={shop} chair={chair} notify={notify} /></Modal>;
 }
 
 export function OwnerDialog({ dialog, close, call, refresh, notify }) {
@@ -321,6 +328,7 @@ export function OwnerDialog({ dialog, close, call, refresh, notify }) {
           const managerName = form.get('manager').trim();
           if (Boolean(identifier) !== Boolean(managerName)) throw new Error('Enter the manager’s name and their email or mobile number.');
           await call('updateChair', { barberId: shop.id, chairId: chair?.id, name, visitsPerReward: Number(form.get('visitsPerReward')),
+            walletMessage: form.get('walletMessage').trim(),
             managerName, managerPhone: managerMethod === 'phone' && identifier ? normalizePhone(identifier) : '',
             managerEmail: managerMethod === 'email' ? identifier.toLowerCase() : '' });
         }
@@ -333,13 +341,14 @@ export function OwnerDialog({ dialog, close, call, refresh, notify }) {
     finally { setBusy(false); }
   }
 
-  if (type === 'qr') return <Modal title={t('Chair QR code')} className="chair-qr-dialog" close={close}><ChairQr shop={shop} chair={chair} notify={notify} /></Modal>;
+  if (type === 'qr') return <ChairQrDialog shop={shop} chair={chair} close={close} notify={notify} />;
+  if (type === 'wallet-location') return <WalletLocationDialog shop={shop} close={close} call={call} refresh={refresh} notify={notify} />;
   return <Modal title={t(title)} close={() => { if (!busy) close(); }}>
     {!adding && !deleting && <p className="muted"><bdi>{shop.name}</bdi>{(paying || suspending) && <> · <bdi>{chair.name}</bdi></>}</p>}
     <form className="stack-form" onSubmit={submit}>
       {deleting ? <p>{t(chair ? 'Delete {name}? Its QR code will stop working and pending requests will be declined.' :
         'Delete {name} and all its chairs? Their QR codes will stop working and pending requests will be declined.', { name: chair?.name ?? shop.name })}</p> : suspending ?
-        <p>{t('Pause new check-ins and free haircut requests for this chair until you record a payment?')}</p> : paying ? <>
+        <p>{t('Pause new check-ins, free haircut requests, and reservations for this chair until you record a payment?')}</p> : paying ? <>
         <label>{t('Subscription days')}<input name="days" type="number" inputMode="numeric" min="1" step="1" defaultValue={30} required autoFocus /></label>
         <small className="muted">{t('The subscription will run from today.')}</small>
       </> : <>
@@ -353,6 +362,8 @@ export function OwnerDialog({ dialog, close, call, refresh, notify }) {
           {managerMethod === 'email' ? <label>{t('Manager email address')}<input name="email" type="email" dir="ltr" defaultValue={chair?.managerEmail} maxLength={254} /></label> :
             <label>{t('Manager mobile number')}<PhoneInput name="phone" defaultValue={chair?.managerPhone?.replace(/^\+966/, '')} /></label>}
           <small className="muted">{t('The manager gets access after verifying this email or mobile number.')}</small>
+          <label>{t('Nearby wallet message')}<textarea name="walletMessage" dir="auto" rows={2} maxLength={140} defaultValue={chair?.walletMessage} /></label>
+          <small className="muted">{t('Leave blank to use the default reminder.')}</small>
         </>}
       </>}
       <Feedback error>{error}</Feedback>
