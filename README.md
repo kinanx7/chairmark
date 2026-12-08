@@ -46,9 +46,10 @@ Install Node.js 24.12 or newer and run `npm ci` and `npm run dev`. Open the URL 
 - Chairs without managers still have a printable QR code. Customer check-ins open once a manager is assigned. Reassigning a chair transfers its pending requests to the new manager.
 - Deleting a chair or barber deactivates its QR codes and declines pending requests. Completed visits remain in customer history.
 - Customers can reserve a time from a chair QR or choose an available chair from **My visits**. The manager can accept the requested time, choose another time when accepting, or decline. Times use Saudi Arabia time. An accepted reservation appears under **Reservations** and earns a visit credit after the usual check-in and approval.
-- Opening a chair QR after signing in saves that chair to **Saved chairs**, even before a check-in. Customers can tap a saved chair to book. ChairMark also adds chairs it can identify from existing visit and reservation history.
+- Opening a chair QR after signing in saves that chair to **Saved chairs**, even before a check-in. Customers can open **View progress** from a saved chair or its loyalty card, and use **Book appointment** to make a reservation. ChairMark also adds chairs it can identify from existing visit and reservation history.
 - Managers can open **Show chair QR** for the selected assigned chair to display or reprint its check-in sign.
 - **Log** shows chair status, visits, rewards, and reservations, along with customer names and verified contact information where available. The owner can see all chairs, including archived ones. Managers can see only chairs currently assigned to them.
+- In the manager’s **Log**, **Confirmed visits** shows customer check-in dates and times. **Reservations** shows whether a reservation was confirmed or declined. **Free haircuts** shows completed redemptions in green.
 - In the owner's **Log**, select a chair and click **Get customer numbers**. The list contains one entry per verified customer mobile number from confirmed visits at that chair. **Copy names and numbers** copies the alphabetized list with one contact per line.
 
 ## Security rules

@@ -197,7 +197,7 @@ function rememberChair(uid, barberId, chairId) {
   return ref(`profiles/${uid}/savedChairs/${barberId}/${chairId}`).set(true);
 }
 
-async function customerSavedChairs(uid, profile) {
+async function customerSavedChairs(uid, profile, legacyThreshold) {
   const saved = profile?.savedChairs ?? {};
   const visitedBarbers = Object.keys(profile?.barbers ?? {});
   if (!profile?.savedChairHistoryIndexed && visitedBarbers.length) {
@@ -220,7 +220,7 @@ async function customerSavedChairs(uid, profile) {
       const chair = await read(chairPath(barberId, chairId));
       if (!chair || chair.deletedAt) return null;
       return { barberId, chairId, barberName: shop.name, chairName: chair.name,
-        available: !chair.suspendedAt && Boolean(managerKey(chair)) };
+        available: !chair.suspendedAt && Boolean(managerKey(chair)), threshold: chair.visitsPerReward ?? legacyThreshold };
     }));
     return chairs.filter(Boolean);
   }));
@@ -237,7 +237,7 @@ async function customerDashboard(uid) {
     ]);
     return { card: card && shop ? { barberId, barberName: shop.name, unavailable: Boolean(deletedAt), ...card } : null, visits, reservations };
   }));
-  const [history, savedChairs] = await Promise.all([historyQuery, customerSavedChairs(uid, profile)]);
+  const [history, savedChairs] = await Promise.all([historyQuery, customerSavedChairs(uid, profile, requiredVisits)]);
   const visits = history.flatMap((item) => item.visits).sort((a, b) => b.createdAt - a.createdAt).slice(0, 50);
   return { role: 'customer', name: profile?.name ?? '', threshold: requiredVisits, visits, savedChairs,
     reservations: history.flatMap((item) => item.reservations).sort((a, b) => b.createdAt - a.createdAt).slice(0, 50),
@@ -615,6 +615,25 @@ export const getLogChairs = callable(async (request) => {
 
 const logPageSize = 25;
 
+function logTime(entry) {
+  return entry.reviewedAt ?? entry.createdAt;
+}
+
+async function listConfirmedLogVisits(barberId, chairId, kind, before) {
+  const batchSize = 100;
+  const matches = [];
+  let cursor = before;
+  // The existing index groups visits and rewards together. Scan older batches until the filtered page is full.
+  while (matches.length <= logPageSize) {
+    const batch = await listTimeline(barberId, 'visits', 'chairTimeline', `${chairId}:approved:`, batchSize, true, cursor);
+    matches.push(...batch.filter(({ value }) => (value.kind ?? 'visit') === kind));
+    if (batch.length < batchSize) break;
+    const last = batch.at(-1);
+    cursor = { id: last.id, time: logTime(last.value) };
+  }
+  return matches.slice(0, logPageSize + 1);
+}
+
 export const getBookableChairs = callable(async (request) => {
   await requireCustomer(request);
   const directory = await read('directory');
@@ -633,8 +652,11 @@ export const getChairLog = callable(async (request) => {
   const barberId = id(request.data?.barberId);
   const chairId = id(request.data?.chairId);
   const collection = request.data?.collection ?? 'visits';
+  const kind = request.data?.kind ?? null;
   const before = request.data?.before;
-  if (!['visits', 'reservations'].includes(collection) || (before && (!Number.isSafeInteger(before.time) || before.time < 0))) {
+  if (!['visits', 'reservations'].includes(collection) ||
+      (kind !== null && (collection !== 'visits' || !['visit', 'reward'].includes(kind))) ||
+      (before && (!Number.isSafeInteger(before.time) || before.time < 0))) {
     throw new HttpsError('invalid-argument', 'This link or request is invalid.');
   }
   if (before) id(before.id, 220);
@@ -645,9 +667,10 @@ export const getChairLog = callable(async (request) => {
     throw new HttpsError('permission-denied', 'This action requires the owner or assigned chair manager.');
   }
   const chair = requiredRecord(record, 'This chair could not be found.');
-  const groups = await Promise.all(['pending', 'approved', 'declined'].map((status) =>
-    listTimeline(barberId, collection, 'chairTimeline', `${chairId}:${status}:`, logPageSize + 1, true, before)));
-  const ranked = groups.flat().map((row) => ({ ...row, time: row.value.reviewedAt ?? row.value.createdAt }));
+  const groups = kind ? [await listConfirmedLogVisits(barberId, chairId, kind, before)] :
+    await Promise.all(['pending', 'approved', 'declined'].map((status) =>
+      listTimeline(barberId, collection, 'chairTimeline', `${chairId}:${status}:`, logPageSize + 1, true, before)));
+  const ranked = groups.flat().map((row) => ({ ...row, time: logTime(row.value) }));
   ranked.sort((a, b) => b.time - a.time || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
   const page = ranked.slice(0, logPageSize);
   const ids = [...new Set(page.map(({ value }) => value.customerId).filter(Boolean))];

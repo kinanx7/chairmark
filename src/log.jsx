@@ -10,25 +10,32 @@ const statuses = {
   archived: ['neutral', 'Archived'], unassigned: ['amber', 'No manager assigned'],
 };
 
-function LogEntries({ selection, collection, call }) {
-  const { t, locale } = useI18n();
+const managerViews = {
+  visits: { label: 'Confirmed visits', collection: 'visits', kind: 'visit', icon: Scissors, empty: 'No confirmed visits for this chair yet.' },
+  reservations: { label: 'Reservations', collection: 'reservations', icon: CalendarDays, empty: 'No reservations yet.' },
+  rewards: { label: 'Free haircuts', collection: 'visits', kind: 'reward', icon: Gift, empty: 'No free haircuts redeemed for this chair yet.' },
+};
+
+function LogEntries({ selection, view, call }) {
+  const { t } = useI18n();
   const [page, setPage] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const { barberId, chairId } = selection;
+  const { collection, kind = null, empty = 'No activity for this chair yet.' } = view;
 
   useEffect(() => {
     let active = true;
-    call('getChairLog', { barberId, chairId, collection }).then((result) => { if (active) setPage(result); })
+    call('getChairLog', { barberId, chairId, collection, kind }).then((result) => { if (active) setPage(result); })
       .catch((cause) => { if (active) setError(callableMessage(cause)); });
     return () => { active = false; };
-  }, [barberId, chairId, collection, call]);
+  }, [barberId, chairId, collection, kind, call]);
 
   async function loadMore() {
     setLoading(true);
     setError('');
     try {
-      const next = await call('getChairLog', { barberId, chairId, collection, before: page.next });
+      const next = await call('getChairLog', { barberId, chairId, collection, kind, before: page.next });
       setPage({ ...next, entries: [...page.entries, ...next.entries] });
     } catch (cause) { setError(callableMessage(cause)); }
     finally { setLoading(false); }
@@ -40,18 +47,30 @@ function LogEntries({ selection, collection, call }) {
       <span className={`status-pill ${color}`}><i />{t(status)}</span></div>
     <Feedback error>{error}</Feedback>
     {page?.entries.length ? <ul className="activity-list log-list">{page.entries.map((entry) => {
-      const Icon = entry.kind === 'reservation' ? CalendarDays : entry.kind === 'reward' ? Gift : Scissors;
-      return <li key={entry.id}>
-        <span className="chair-icon"><Icon size={18} /></span>
+      const reservation = collection === 'reservations';
+      const reward = entry.kind === 'reward';
+      const redeemed = reward && entry.status === 'approved';
+      const Icon = reservation ? CalendarDays : reward ? Gift : Scissors;
+      return <li key={entry.id} className={redeemed ? 'log-redeemed' : undefined}>
+        <span className="chair-icon"><Icon size={18} aria-hidden="true" /></span>
         <div><strong><bdi>{entry.customerName}</bdi></strong>
           {entry.contact && <small><bdi dir="ltr">{entry.contact}</bdi></small>}
-          {entry.kind === 'reservation' ? <ReservationTimes reservation={entry} /> :
-            <small>{t(entry.kind === 'reward' ? 'Free haircut' : 'Visit')} · {formatDate(entry.createdAt, locale)}</small>}</div>
+          {reservation ? <ReservationTimes reservation={entry} /> : <LogVisitTime entry={entry} redeemed={redeemed} />}</div>
         <ActivityStatus status={entry.status} />
       </li>;
-    })}</ul> : !error && <p className="empty-state">{t(page ? 'No activity for this chair yet.' : 'Loading chair history…')}</p>}
+    })}</ul> : !error && <p className="empty-state">{t(page ? empty : 'Loading chair history…')}</p>}
     {page?.next && <div className="log-more"><Button variant="secondary" onClick={loadMore} disabled={loading}>{t(loading ? 'Please wait…' : 'Load older activity')}</Button></div>}
   </>;
+}
+
+function LogVisitTime({ entry, redeemed }) {
+  const { t, locale } = useI18n();
+  const date = redeemed ? entry.reviewedAt ?? entry.createdAt : entry.createdAt;
+  const time = formatDate(date, locale);
+  if (entry.status === 'approved') {
+    return <small className="log-entry-time">{t(redeemed ? 'Free haircut redeemed {time}' : 'Checked in {time}', { time })}</small>;
+  }
+  return <small>{t(entry.kind === 'reward' ? 'Free haircut' : 'Visit')} · {time}</small>;
 }
 
 function CustomerNumbers({ chair, call, close }) {
@@ -117,7 +136,7 @@ export function ChairLog({ call, owner }) {
   const { t } = useI18n();
   const [chairs, setChairs] = useState(null);
   const [selectedId, setSelectedId] = useState('');
-  const [collection, setCollection] = useState('visits');
+  const [viewId, setViewId] = useState('visits');
   const [error, setError] = useState('');
   const [version, setVersion] = useState(0);
   const [numbersOpen, setNumbersOpen] = useState(false);
@@ -130,6 +149,7 @@ export function ChairLog({ call, owner }) {
   }, [call, version]);
 
   const selected = chairs?.find((chair) => chair.chairId === selectedId) ?? chairs?.[0];
+  const view = owner ? { collection: viewId } : managerViews[viewId];
   return <>
     <div className="page-heading"><div><h1>{t('Log')}</h1><p>{t('Review chair status, customer details, and past activity.')}</p></div>
       <Button variant="secondary" onClick={() => { setChairs(null); setError(''); setVersion((current) => current + 1); }}>{t('Refresh')}</Button></div>
@@ -142,16 +162,22 @@ export function ChairLog({ call, owner }) {
               {chairs.map((chair) => <option key={chair.chairId} value={chair.chairId}>{chair.barberName} · {chair.chairName}{chair.status === 'archived' ? ` (${t('Archived')})` : ''}</option>)}
             </select>
           </label>
-          <label className="chair-select">{t('Activity type')}
-            <select value={collection} onChange={(event) => setCollection(event.target.value)}>
+          {owner && <label className="chair-select">{t('Activity type')}
+            <select value={viewId} onChange={(event) => setViewId(event.target.value)}>
               <option value="visits">{t('Visit activity')}</option><option value="reservations">{t('Reservations')}</option>
             </select>
-          </label>
+          </label>}
           {owner && <Button variant="secondary" className="log-number-button" onClick={() => setNumbersOpen(true)}>
             <Phone size={16} />{t('Get customer numbers')}
           </Button>}
         </div>
-        <LogEntries key={`${selected.chairId}:${collection}:${version}`} selection={selected} collection={collection} call={call} />
+        {!owner && <div className="log-views" role="group" aria-label={t('Activity type')}>
+          {Object.entries(managerViews).map(([id, option]) => <Button key={id} variant="secondary"
+            className={id === 'rewards' ? 'log-rewards-filter' : undefined} aria-pressed={viewId === id} onClick={() => setViewId(id)}>
+            <option.icon size={17} aria-hidden="true" />{t(option.label)}
+          </Button>)}
+        </div>}
+        <LogEntries key={`${selected.chairId}:${viewId}:${version}`} selection={selected} view={view} call={call} />
       </> : !error && <p className="empty-state">{t(chairs ? 'No chairs available for this log.' : 'Loading chair history…')}</p>}
     </section>
     {owner && numbersOpen && selected && <CustomerNumbers key={selected.chairId} chair={selected} call={call} close={() => setNumbersOpen(false)} />}

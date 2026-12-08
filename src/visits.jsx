@@ -1,7 +1,7 @@
 import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Armchair, CalendarDays, Camera, Check, CirclePause, ClipboardList, Clock3, Gift, QrCode, RefreshCw, Scissors, X } from 'lucide-react';
 import { callableMessage, formatDate } from './model';
-import { Button, Feedback } from './ui';
+import { Button, Feedback, Modal } from './ui';
 import { useI18n } from './i18n';
 import { ActivityStatus, ReservationDialog, Reservations } from './reservations';
 
@@ -115,29 +115,62 @@ function Activity({ visits }) {
   </section>;
 }
 
-function SavedChairs({ chairs, error, book }) {
+function SavedChairs({ chairs, error, book, showProgress }) {
   const { t } = useI18n();
   return <section className="customer-balances" aria-labelledby="saved-chairs-title">
     <h2 id="saved-chairs-title">{t('Saved chairs')}</h2>
     <Feedback error>{error}</Feedback>
-    {chairs.length ? <ul className="balance-grid saved-chair-list">{chairs.map((chair) => <li key={chair.chairId}>
-      <button type="button" className="panel saved-chair" onClick={() => book(chair)} disabled={!chair.available}>
+    {chairs.length ? <ul className="balance-grid saved-chair-list">{chairs.map((chair) => <li className="panel saved-chair" key={chair.chairId}>
+      <button type="button" className="saved-chair-summary" aria-haspopup="dialog" onClick={() => showProgress(chair.chairId)}>
         <span className="chair-icon"><Armchair size={21} aria-hidden="true" /></span>
-        <span className="saved-chair-details"><strong><bdi>{chair.barberName}</bdi></strong><small><bdi>{chair.chairName}</bdi></small></span>
-        <span className="saved-chair-action">{t(chair.available ? 'Book appointment' : 'Unavailable for booking')}</span>
+        <span className="saved-chair-details"><strong><bdi>{chair.barberName}</bdi></strong><small><bdi>{chair.chairName}</bdi></small>
+          <span className="progress-action">{t('View progress')}</span></span>
       </button>
+      <Button variant="secondary" className="saved-chair-booking" disabled={!chair.available} onClick={() => book(chair)}>
+        <CalendarDays size={16} aria-hidden="true" />{t(chair.available ? 'Book appointment' : 'Unavailable for booking')}
+      </Button>
     </li>)}</ul> : <div className="panel empty-state">{t('Scan a chair QR code to save it for future bookings.')}</div>}
   </section>;
 }
 
-export function Customer({ data, code, call, refresh, notify }) {
+function LoyaltyCards({ chairs, cards, showProgress }) {
   const { t, number } = useI18n();
+  const balances = new Map(cards.map((card) => [card.barberId, card.available]));
+  const savedBarbers = new Set(chairs.map((chair) => chair.barberId));
+  return <section className="customer-balances" aria-labelledby="balance-title">
+    <h2 id="balance-title">{t('My loyalty cards')}</h2>
+    {chairs.length || cards.length ? <div className="balance-grid">
+      {chairs.map((chair) => {
+        const available = balances.get(chair.barberId) ?? 0;
+        return <button type="button" className="panel balance-card balance-card-button" key={chair.chairId}
+          aria-haspopup="dialog" onClick={() => showProgress(chair.chairId)}>
+          <span className="metric-icon"><Scissors size={22} aria-hidden="true" /></span>
+          <span className="balance-card-name"><bdi>{chair.barberName}</bdi> · <bdi>{chair.chairName}</bdi></span>
+          <small>{chair.threshold == null ? t('Reward progress is unavailable.') : available >= chair.threshold ? t('Free haircut ready') :
+            t('{count} of {target} confirmed visits', { count: number(available), target: number(chair.threshold) })}</small>
+          <span className="progress-action">{t('View progress')}</span>
+        </button>;
+      })}
+      {cards.filter((card) => !savedBarbers.has(card.barberId)).map((card) => <article className="panel balance-card" key={card.barberId}>
+        <span className="metric-icon"><Scissors size={22} aria-hidden="true" /></span><h3><bdi>{card.barberName}</bdi></h3>
+        <p><strong>{number(card.available)}</strong> {t('confirmed visit credits')}</p>
+        <small>{t(card.unavailable ? 'This barber is no longer available.' : 'No saved chairs are available at this barber.')}</small>
+      </article>)}
+    </div> : <div className="panel empty-state">{t('Scan a chair QR code to start tracking progress.')}</div>}
+  </section>;
+}
+
+export function Customer({ data, code, call, refresh, notify }) {
+  const { t } = useI18n();
   const [scanning, setScanning] = useState(false);
   const [booking, setBooking] = useState(null);
+  const [progressId, setProgressId] = useState(null);
   const [chair, setChair] = useState(null);
   const [chairError, setChairError] = useState('');
   const [saveError, setSaveError] = useState('');
   const savedChairs = data.savedChairs ?? [];
+  const progressChair = savedChairs.find((saved) => saved.chairId === progressId);
+  const progressCredits = data.cards.find((card) => card.barberId === progressChair?.barberId)?.available ?? 0;
   const scannedChairId = chair?.chairId;
   const scanIsSaved = savedChairs.some((saved) => saved.chairId === scannedChairId);
 
@@ -183,17 +216,17 @@ export function Customer({ data, code, call, refresh, notify }) {
       </section>}
     {scanning && <Suspense fallback={<p role="status">{t('Opening camera…')}</p>}><ChairScanner close={() => setScanning(false)} /></Suspense>}
     {booking && <ReservationDialog chair={booking.chair} close={() => setBooking(null)} call={call} refresh={refresh} notify={notify} />}
-    <SavedChairs chairs={savedChairs} error={scanIsSaved ? '' : saveError} book={(chair) => setBooking({ chair })} />
-    <section className="customer-balances" aria-labelledby="balance-title">
-      <h2 id="balance-title">{t('My loyalty cards')}</h2>
-      <div className="balance-grid">{data.cards.map((card) =>
-        <article className="panel balance-card" key={card.barberId}>
-          <span className="metric-icon"><Scissors size={22} /></span><h3><bdi>{card.barberName}</bdi></h3>
-          <p><strong>{number(card.available)}</strong> {t('confirmed visit credits')}</p>
-          <small>{t(card.unavailable ? 'This barber is no longer available.' : 'Scan a chair QR code to see its reward target.')}</small>
-        </article>)}</div>
-      {!data.cards.length && <div className="panel empty-state">{t('Your first confirmed visit will start a loyalty card.')}</div>}
-    </section>
+    <SavedChairs chairs={savedChairs} error={scanIsSaved ? '' : saveError} book={(chair) => setBooking({ chair })} showProgress={setProgressId} />
+    <LoyaltyCards chairs={savedChairs} cards={data.cards} showProgress={setProgressId} />
+    {progressChair && <Modal title={<><bdi>{progressChair.barberName}</bdi> · <bdi>{progressChair.chairName}</bdi></>}
+      close={() => setProgressId(null)} className="chair-progress-dialog">
+      {progressChair.threshold == null ? <p className="muted">{t('Reward progress is unavailable.')}</p> : <>
+        <RewardProgress available={progressCredits} target={progressChair.threshold} />
+        <p className="muted">{t('Visit credits are shared across chairs at this barber.')}</p>
+        {progressCredits >= progressChair.threshold && progressChair.available &&
+          <p>{t('Scan this chair’s QR code at your next visit to use your free haircut.')}</p>}
+      </>}
+    </Modal>}
     <Reservations entries={data.reservations} />
     <Activity visits={data.visits} />
   </>;

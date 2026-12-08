@@ -127,15 +127,10 @@ export function AuthPage({ scanCode, call, reportVerification }) {
       return;
     }
     const number = normalizePhone(phone);
-    verifier.current = new RecaptchaVerifier(auth, 'sms-recaptcha', { size: 'invisible' });
-    try {
-      const result = await signInWithPhoneNumber(auth, number, verifier.current);
-      setVerifiedNumber(number);
-      setConfirmation(result);
-    } finally {
-      verifier.current?.clear();
-      verifier.current = null;
-    }
+    verifier.current ??= new RecaptchaVerifier(auth, 'sms-recaptcha', { size: 'invisible', badge: 'inline' });
+    const result = await signInWithPhoneNumber(auth, number, verifier.current);
+    setVerifiedNumber(number);
+    setConfirmation(result);
   }
 
   async function submit(event) {
@@ -196,7 +191,7 @@ export function AuthPage({ scanCode, call, reportVerification }) {
       {mode === 'signIn' && <button className="text-button" disabled={busy} onClick={() => changeMode('reset')}>{t('Forgot password?')}</button>}
     </div>}
     {!emailMode && confirmation && <button className="text-button" disabled={busy} onClick={() => { setConfirmation(null); setError(''); }}>{t('Change number or resend code')}</button>}
-    <div id="sms-recaptcha" />
+    <div id="sms-recaptcha" className="sms-recaptcha" hidden={emailMode} />
   </AuthLayout>;
 }
 

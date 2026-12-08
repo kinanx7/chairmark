@@ -220,7 +220,7 @@ function qrLink(code, site) {
   } catch { return null; }
 }
 
-function ChairQr({ shop, chair, notify }) {
+function ChairQr({ shop, chair, notify, showLinkControls }) {
   const { t } = useI18n();
   const local = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
   const [site, setSite] = useState(() => local ? localStorage.getItem('chairmark-public-site') ?? '' : '');
@@ -245,7 +245,7 @@ function ChairQr({ shop, chair, notify }) {
   return <div className="qr-content">
     {chair.suspendedAt || chair.suspended ? <Feedback error>Check-ins are paused at this chair.</Feedback> :
       !chair.managerPhone && !chair.managerEmail && !chair.managerName && <Feedback>Assign a manager before customers can check in.</Feedback>}
-    {local && <label className="qr-site">{t('Published website URL')}
+    {showLinkControls && local && <label className="qr-site">{t('Published website URL')}
       <input type="url" className="qr-link" dir="ltr" placeholder="https://your-name.github.io/your-repo/" value={site} onChange={(event) => {
         const value = event.target.value;
         setSite(value);
@@ -272,18 +272,20 @@ function ChairQr({ shop, chair, notify }) {
       </footer>
     </section>}
     <Feedback error>{link ? error : 'Enter your published HTTPS website URL.'}</Feedback>
-    {link && <input aria-label={t('Chair check-in link')} className="qr-link" dir="ltr" readOnly value={link} onFocus={(event) => event.target.select()} />}
+    {showLinkControls && link && <input aria-label={t('Chair check-in link')} className="qr-link" dir="ltr" readOnly value={link} onFocus={(event) => event.target.select()} />}
     <div className="modal-actions qr-actions">
-      <Button variant="secondary" onClick={copy} disabled={!link}><Copy size={16} />{t('Copy link')}</Button>
+      {showLinkControls && <Button variant="secondary" onClick={copy} disabled={!link}><Copy size={16} />{t('Copy link')}</Button>}
       {image && <><Button onClick={() => window.print()}><Printer size={16} />{t('Print chair sign')}</Button><a className="button secondary" href={image} download={`chairmark-${chair.id}.png`}><Download size={16} />{t('Download QR')}</a></>}
-      {link && <a className="button quiet" href={link} target="_blank" rel="noreferrer"><ExternalLink size={16} />{t('Open check-in')}</a>}
+      {showLinkControls && link && <a className="button quiet" href={link} target="_blank" rel="noreferrer"><ExternalLink size={16} />{t('Open check-in')}</a>}
     </div>
   </div>;
 }
 
-export function ChairQrDialog({ shop, chair, close, notify }) {
+export function ChairQrDialog({ shop, chair, close, notify, showLinkControls = false }) {
   const { t } = useI18n();
-  return <Modal title={t('Chair QR code')} className="chair-qr-dialog" close={close}><ChairQr shop={shop} chair={chair} notify={notify} /></Modal>;
+  return <Modal title={t('Chair QR code')} className="chair-qr-dialog" close={close}>
+    <ChairQr shop={shop} chair={chair} notify={notify} showLinkControls={showLinkControls} />
+  </Modal>;
 }
 
 export function OwnerDialog({ dialog, close, call, refresh, notify }) {
@@ -337,7 +339,7 @@ export function OwnerDialog({ dialog, close, call, refresh, notify }) {
     finally { setBusy(false); }
   }
 
-  if (type === 'qr') return <ChairQrDialog shop={shop} chair={chair} close={close} notify={notify} />;
+  if (type === 'qr') return <ChairQrDialog shop={shop} chair={chair} close={close} notify={notify} showLinkControls />;
   return <Modal title={t(title)} close={() => { if (!busy) close(); }}>
     {!adding && !deleting && <p className="muted"><bdi>{shop.name}</bdi>{(paying || suspending) && <> · <bdi>{chair.name}</bdi></>}</p>}
     <form className="stack-form" onSubmit={submit}>

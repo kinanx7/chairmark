@@ -282,6 +282,7 @@ tbody tr:not(.detail-row):hover { background: #fcf8f3; }
 .auth-box h1 { margin-bottom: 8px; }
 .auth-box .stack-form { margin: 18px 0 10px; }
 .auth-box .button { width: 100%; }
+.sms-recaptcha:not(:empty):not([hidden]) { display: flex; justify-content: center; margin-block-start: 16px; }
 .auth-method { display: flex; gap: 5px; margin: 17px 0 13px; padding: 4px; background: #f7f2ed; border-radius: 9px; }
 .auth-method button { display: flex; gap: 7px; justify-content: center; align-items: center; flex: 1; min-height: 36px; padding: 5px; background: transparent; color: var(--muted); border: 1px solid transparent; border-radius: 7px; font-weight: 700; }
 .auth-method button[aria-pressed="true"] { color: var(--accent); background: #fff; border-color: #eee0d5; }
@@ -306,8 +307,16 @@ tbody tr:not(.detail-row):hover { background: #fcf8f3; }
 .log-controls label { flex: 1 1 190px; min-width: 0; }
 .log-controls select { min-width: 0; }
 .log-number-button { align-self: flex-end; min-height: 43px; }
+.log-views { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 17px 0; }
+.log-views .button[aria-pressed="true"] { color: #a83c13; border-color: #e9c7ad; background: #fff0e7; }
+.log-views .log-rewards-filter { color: #24623d; }
+.log-views .log-rewards-filter[aria-pressed="true"] { color: #24623d; border-color: #a4ceae; background: #eaf5ec; }
 .log-list { overflow-wrap: anywhere; }
+.log-list li > div { min-width: 0; }
 .log-list .status-pill { flex: none; }
+.log-list .log-redeemed { background: #f2f9f3; }
+.log-redeemed .chair-icon { color: #24623d; background: #dceddf; }
+.log-redeemed .log-entry-time { color: #24623d; }
 .log-more { padding: 12px 17px; }
 .customer-number-list { max-height: 42vh; overflow: auto; padding: 0; margin: 10px 0 14px; list-style: none; border-block: 1px solid var(--line); }
 .customer-number-list li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; padding: 8px 5px; }
@@ -322,17 +331,23 @@ tbody tr:not(.detail-row):hover { background: #fcf8f3; }
 .customer-balances h2 { margin-bottom: 9px; }
 .balance-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 13px; }
 .saved-chair-list { margin: 0; padding: 0; list-style: none; }
-.saved-chair { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px 11px; width: 100%; height: 100%; padding: 13px; color: var(--ink); text-align: start; }
-.saved-chair:hover:not(:disabled) { border-color: #d9a382; background: #fff9f4; }
-.saved-chair:disabled { cursor: default; opacity: .8; }
+.saved-chair { display: grid; align-content: start; gap: 9px; height: 100%; padding: 13px; }
+.saved-chair-summary { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 11px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--ink); text-align: start; }
 .saved-chair-details { min-width: 0; overflow-wrap: anywhere; }
 .saved-chair-details strong, .saved-chair-details small { display: block; }
 .saved-chair-details small { margin-top: 2px; color: var(--muted); }
-.saved-chair-action { grid-column: 2; color: var(--accent); font-size: .83rem; font-weight: 750; }
-.saved-chair:disabled .saved-chair-action { color: var(--muted); }
+.saved-chair-booking { justify-self: start; max-width: 100%; white-space: normal; }
+.saved-chair-booking:disabled { cursor: default; }
 .balance-card { padding: 15px; }
 .balance-card h3 { margin: 8px 0 3px; }
 .balance-card p, .balance-card small { color: var(--muted); }
+.balance-card-button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; color: var(--ink); text-align: start; }
+.balance-card-button:hover { border-color: #d9a382; background: #fff9f4; }
+.balance-card-name { margin-top: 4px; font-family: var(--heading); font-weight: 820; overflow-wrap: anywhere; max-width: 100%; }
+.progress-action { display: inline-block; margin-top: 4px; color: var(--accent); font-size: .84rem; font-weight: 750; }
+:is(.saved-chair-summary, .balance-card-button):hover .progress-action { text-decoration: underline; text-underline-offset: 3px; }
+.chair-progress-dialog h2 { overflow-wrap: anywhere; }
+.chair-progress-dialog .modal-body > p { margin: 10px 0 0; }
 .activity { margin-bottom: 15px; }
 .activity > .feedback { margin: 0 16px 9px; }
 .activity-list { padding: 0; margin: 0; list-style: none; }

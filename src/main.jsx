@@ -164,7 +164,7 @@ function App() {
       </main>
     </div>
     {dialog?.type === 'account' && <AccountDetails account={user} name={accountName} data={data} close={closeDialog} />}
-    {managerQr && <ChairQrDialog shop={{ name: managerQr.barberName }} chair={managerQr} close={closeDialog} notify={setNotice} />}
+    {managerQr && <ChairQrDialog shop={{ name: managerQr.barberName }} chair={managerQr} close={closeDialog} />}
     {owner && dialog && dialog.type !== 'account' && dialog.type !== 'manager-qr' &&
       <OwnerDialog dialog={dialog} close={closeDialog} call={liveCall} refresh={refresh} notify={setNotice} />}
     {notice && <div role="status" className="toast">{t(notice)}</div>}
