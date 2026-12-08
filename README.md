@@ -49,14 +49,7 @@ Install Node.js 24.12 or newer and run `npm ci` and `npm run dev`. Open the URL 
 - Opening a chair QR after signing in saves that chair to **Saved chairs**, even before a check-in. Customers can tap a saved chair to book. ChairMark also adds chairs it can identify from existing visit and reservation history.
 - Managers can open **Show chair QR** for the selected assigned chair to display or reprint its check-in sign.
 - **Log** shows chair status, visits, rewards, and reservations, along with customer names and verified contact information where available. The owner can see all chairs, including archived ones. Managers can see only chairs currently assigned to them.
-
-## Wallet passes
-
-In **Loyalty settings → Wallet reminders**, set the default message. Use **Edit chair** for a chair-specific message and **Wallet location** under the barber to set shop coordinates. The owner can enter coordinates or use their phone's location while at the shop.
-
-To enable **Add to Apple Wallet** on the chair QR screen, register an Apple Pass Type ID and obtain the matching Pass Type ID signing certificate and Apple Worldwide Developer Relations (WWDR) intermediate certificate. Set the four optional `CHAIRMARK_APPLE_*` variables in `functions/.env.<project-id>`. Store a JSON secret in Google Secret Manager with `wwdr`, `signerCert`, and `signerKey` as PEM strings, the optional `signerKeyPassphrase`, and `ticketKey` as a random 32-byte value encoded in base64. Grant Secret Manager Secret Accessor on that secret to the Firebase Functions runtime service account and deploy the functions. Keep the same ticket key when renewing the certificate so downloads keep the same pass serial. [Apple identifiers and certificates](https://developer.apple.com/help/account/capabilities/create-wallet-identifiers-and-certificates) · [Grant secret access](https://cloud.google.com/secret-manager/docs/manage-access-to-secrets)
-
-The pass shows the balance, reward target and reminder message at download time. Customers can add the pass again from the same chair to refresh those details. Apple Wallet decides when to surface the saved pass near the shop based on device settings. Samsung Wallet provisioning requires an approved partner account and a configured Wallet card. [Apple Wallet location relevance](https://developer.apple.com/documentation/walletpasses/showing-a-pass-on-the-lock-screen) · [Samsung partner setup](https://developer.samsung.com/wallet/GetStarted/IntegrationAtAGlance.html)
+- In the owner's **Log**, select a chair and click **Get customer numbers**. The list contains one entry per verified customer mobile number from confirmed visits at that chair. **Copy names and numbers** copies the alphabetized list with one contact per line.
 
 ## Security rules
 

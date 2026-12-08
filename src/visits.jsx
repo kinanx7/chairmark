@@ -4,7 +4,6 @@ import { callableMessage, formatDate } from './model';
 import { Button, Feedback } from './ui';
 import { useI18n } from './i18n';
 import { ActivityStatus, ReservationDialog, Reservations } from './reservations';
-import { AppleWalletButton } from './wallet';
 
 const ChairScanner = lazy(() => import('./scanner').then((module) => ({ default: module.ChairScanner })));
 const chairPaused = 'Check-ins are paused at this chair.';
@@ -96,7 +95,6 @@ function CheckIn({ code, chair, chairError, data, call, refresh, notify }) {
       <div className="checkin-actions">
         {!sentId && <Button onClick={() => request('visit')} disabled={busy}><Check size={17} />{t('Check in')}</Button>}
         {!sentId && available >= target && <Button variant="reward" onClick={() => request('reward')} disabled={busy}><Gift size={17} />{t('Use free haircut')}</Button>}
-        {chair.appleWallet && <AppleWalletButton code={code} call={call} />}
       </div>
     </>}
     {booking && chair?.available && <ReservationDialog code={code} chair={chair} close={() => setBooking(false)} call={call} refresh={refresh} notify={notify} />}

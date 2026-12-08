@@ -155,7 +155,7 @@ function App() {
       </header>
       <main id="main" className="main">
         {error && <p className="feedback error" role="alert">{t(error)}</p>}
-        {section === 'log' && <Suspense fallback={<p role="status">{t('Loading chair history…')}</p>}><ChairLog key={activeRole} call={liveCall} /></Suspense>}
+        {section === 'log' && <Suspense fallback={<p role="status">{t('Loading chair history…')}</p>}><ChairLog key={activeRole} call={liveCall} owner={owner} /></Suspense>}
         {owner && section !== 'log' && <Owner data={data} screen={section} setScreen={navigate} open={setDialog} date={date} call={liveCall} refresh={refresh} notify={setNotice} />}
         {activeRole === 'manager' && section !== 'log' && <Manager data={data} call={liveCall} refresh={refresh} notify={setNotice}
           showQr={(chairId) => setDialog({ type: 'manager-qr', chairId })} />}

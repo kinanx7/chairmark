@@ -3,8 +3,7 @@ import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getDatabaseWithUrl } from 'firebase-admin/database';
 import { defineString } from 'firebase-functions/params';
-import { HttpsError, onCall, onRequest } from 'firebase-functions/v2/https';
-import { appleSigning, appleWalletConfig, buildApplePass, issueWalletTicket, readWalletTicket } from './wallet.js';
+import { HttpsError, onCall } from 'firebase-functions/v2/https';
 
 const app = initializeApp();
 const ownerEmail = defineString('CHAIRMARK_OWNER_EMAIL');
@@ -71,11 +70,6 @@ function label(value, field, max = 80) {
   const name = typeof value === 'string' ? value.trim() : '';
   if (!name || name.length > max) throw new HttpsError('invalid-argument', `Enter a valid ${field} (1–${max} characters).`);
   return name;
-}
-
-function reminderMessage(value) {
-  if (typeof value !== 'string' || value.trim().length > 140) throw new HttpsError('invalid-argument', 'Use up to 140 characters for the reminder.');
-  return value.trim();
 }
 
 function id(value, max = 80) {
@@ -153,7 +147,7 @@ async function listActivity(barberId, collection, index, prefix, limit, newest) 
 }
 
 async function ownerDashboard() {
-  const [directory, defaults, walletMessage] = await Promise.all([read('directory'), rewardDefaults(), read('program/walletMessage')]);
+  const [directory, defaults] = await Promise.all([read('directory'), rewardDefaults()]);
   const results = await Promise.all(Object.entries(directory ?? {}).map(async ([id, shop]) => {
     const deletedAt = await read(`${shopPath(id)}/deletedAt`);
     if (deletedAt) return null;
@@ -166,7 +160,7 @@ async function ownerDashboard() {
   const barbers = results.filter(Boolean).sort((a, b) => b.createdAt - a.createdAt);
   const approved = barbers.reduce((sum, shop) => sum + (shop.counts?.approved ?? 0), 0);
   const pending = barbers.reduce((sum, shop) => sum + (shop.counts?.pending ?? 0), 0);
-  return { role: 'owner', name: 'Kinan', threshold: defaults.forNewChairs, approved, pending, walletMessage: walletMessage ?? '',
+  return { role: 'owner', name: 'Kinan', threshold: defaults.forNewChairs, approved, pending,
     barbers: barbers.map(({ counts, ...shop }) => shop) };
 }
 
@@ -296,7 +290,6 @@ export const updateChair = callable(async (request) => {
   if (editing) requireActiveChair(await read(chairPath(barberId, chairId)));
   const code = editing ? null : randomBytes(18).toString('base64url');
   const details = { name, managerPhone, managerEmail, managerName };
-  if (request.data?.walletMessage !== undefined) details.walletMessage = reminderMessage(request.data.walletMessage);
   const lookups = {};
   if (code) lookups[`chairCodes/${code}`] = { barberId, chairId };
   // Publish lookup pointers before the chair becomes available. The chair record controls access.
@@ -316,27 +309,6 @@ export const updateChair = callable(async (request) => {
 export const updateLoyalty = callable(async (request) => {
   requiredOwner(request);
   await ref('program/newChairThreshold').set(rewardTarget(request.data?.threshold));
-  return { ok: true };
-});
-
-export const updateWalletMessage = callable(async (request) => {
-  requiredOwner(request);
-  await ref('program/walletMessage').set(reminderMessage(request.data?.message));
-  return { ok: true };
-});
-
-export const updateWalletLocation = callable(async (request) => {
-  requiredOwner(request);
-  const barberId = id(request.data?.barberId);
-  const { location } = request.data ?? {};
-  if (location !== null && (!Number.isFinite(location?.latitude) || Math.abs(location.latitude) > 90 ||
-    !Number.isFinite(location?.longitude) || Math.abs(location.longitude) > 180)) {
-    throw new HttpsError('invalid-argument', 'Enter a valid latitude and longitude.');
-  }
-  const [shop, deletedAt] = await Promise.all([read(`directory/${barberId}`), read(`${shopPath(barberId)}/deletedAt`)]);
-  requiredRecord(shop, 'This barber could not be found.');
-  requireActiveShop({ deletedAt });
-  await ref(`directory/${barberId}/walletLocation`).set(location === null ? null : { latitude: location.latitude, longitude: location.longitude });
   return { ok: true };
 });
 
@@ -449,7 +421,7 @@ export const getChair = callable(async (request) => {
   const suspended = Boolean(chair.suspendedAt);
   return { barberId, chairId, barberName: requiredRecord(shop, 'This barber could not be found.').name,
     chairName: chair.name, available: !suspended && Boolean(managerKey(chair)), suspended,
-    threshold: chair.visitsPerReward ?? legacy, appleWallet: Boolean(appleWalletConfig()) };
+    threshold: chair.visitsPerReward ?? legacy };
 });
 
 export const saveScannedChair = callable(async (request) => {
@@ -692,38 +664,31 @@ export const getChairLog = callable(async (request) => {
   };
 });
 
-export const getAppleWalletLink = callable(async (request) => {
-  const { uid, barberId, chairId } = await customerAtChair(request);
-  const config = appleWalletConfig();
-  if (!config) throw new HttpsError('failed-precondition', 'Apple Wallet is unavailable.');
-  const chair = await readActiveChair(barberId, chairId);
-  if (!managerKey(chair) || chair.suspendedAt) throw new HttpsError('failed-precondition', 'Apple Wallet is unavailable at this chair.');
-  const signing = await appleSigning(config);
-  const url = new URL(config.url);
-  const language = ['ar', 'bn'].includes(request.data?.language) ? request.data.language : 'en';
-  url.searchParams.set('ticket', issueWalletTicket(signing.key, { uid, barberId, chairId, language }));
-  return { url: url.href };
-});
+export const getChairCustomerNumbers = callable(async (request) => {
+  requiredOwner(request);
+  const barberId = id(request.data?.barberId);
+  const chairId = id(request.data?.chairId);
+  requiredRecord(await read(chairPath(barberId, chairId)), 'This chair could not be found.');
 
-export const appleWalletPass = onRequest({ region: 'europe-west1', maxInstances: 10 }, async (request, response) => {
-  response.set({ 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' });
-  const config = appleWalletConfig();
-  if (!config || request.method !== 'GET' || typeof request.query.ticket !== 'string') return response.sendStatus(404);
-  try {
-    const signing = await appleSigning(config);
-    const ticket = readWalletTicket(signing.key, request.query.ticket);
-    if (!ticket) return response.sendStatus(404);
-    const { barberId, chairId, uid } = ticket;
-    const [chair, shop, card, legacy, defaultMessage] = await Promise.all([
-      readActiveChair(barberId, chairId), read(`directory/${barberId}`), read(`${shopPath(barberId)}/cards/${uid}`),
-      threshold(), read('program/walletMessage'),
-    ]);
-    if (!shop || !managerKey(chair) || chair.suspendedAt) return response.sendStatus(404);
-    const pass = buildApplePass(config, signing, { ...ticket, barberName: shop.name, chairName: chair.name,
-      available: card?.available ?? 0, target: chair.visitsPerReward ?? legacy,
-      location: shop.walletLocation, message: chair.walletMessage || defaultMessage });
-    return response.set({ 'Content-Type': 'application/vnd.apple.pkpass', 'Content-Disposition': 'attachment; filename="chairmark.pkpass"' }).send(pass);
-  } catch {
-    return response.sendStatus(503);
+  const history = await listTimeline(barberId, 'visits', 'chairTimeline', `${chairId}:approved:`, undefined, true);
+  const latestNames = new Map();
+  for (const { value } of history) {
+    if (value.customerId && !latestNames.has(value.customerId)) latestNames.set(value.customerId, value.customerName);
   }
+
+  const byCustomer = new Map();
+  const uids = [...latestNames.keys()];
+  for (let offset = 0; offset < uids.length; offset += 100) {
+    const { users } = await getAuth(app).getUsers(uids.slice(offset, offset + 100).map((uid) => ({ uid })));
+    for (const user of users) {
+      if (validPhone(user.phoneNumber)) byCustomer.set(user.uid, user.phoneNumber);
+    }
+  }
+
+  const byPhone = new Map();
+  for (const [uid, name] of latestNames) {
+    const phone = byCustomer.get(uid);
+    if (phone && !byPhone.has(phone)) byPhone.set(phone, { name: name ?? '', phone });
+  }
+  return [...byPhone.values()];
 });

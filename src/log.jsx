@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react';
-import { CalendarDays, Gift, Scissors } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { CalendarDays, Copy, Gift, Phone, Scissors } from 'lucide-react';
 import { callableMessage, formatDate } from './model';
 import { ActivityStatus, ReservationTimes } from './reservations';
-import { Button, Feedback } from './ui';
+import { Button, Feedback, Modal } from './ui';
 import { useI18n } from './i18n';
 
 const statuses = {
@@ -54,13 +54,73 @@ function LogEntries({ selection, collection, call }) {
   </>;
 }
 
-export function ChairLog({ call }) {
+function CustomerNumbers({ chair, call, close }) {
+  const { t, number, locale } = useI18n();
+  const [contacts, setContacts] = useState(null);
+  const [error, setError] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [manualCopy, setManualCopy] = useState(false);
+  const copyField = useRef(null);
+  const { barberId, chairId, barberName, chairName } = chair;
+
+  useEffect(() => {
+    let active = true;
+    call('getChairCustomerNumbers', { barberId, chairId }).then((rows) => { if (active) setContacts(rows); })
+      .catch((cause) => { if (active) setError(callableMessage(cause)); });
+    return () => { active = false; };
+  }, [barberId, chairId, call]);
+
+  useEffect(() => {
+    if (!manualCopy) return;
+    copyField.current?.focus();
+    copyField.current?.select();
+  }, [manualCopy]);
+
+  const sorted = useMemo(() => {
+    const collator = new Intl.Collator(locale, { sensitivity: 'base', numeric: true });
+    return contacts?.slice().sort((a, b) => collator.compare(a.name, b.name) || a.phone.localeCompare(b.phone)) ?? [];
+  }, [contacts, locale]);
+
+  const copyText = sorted.map(({ name, phone }) => `${(name || t('Customer')).replace(/\s+/g, ' ')}\t${phone}`).join('\n');
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(copyText);
+      setCopied(true);
+      setManualCopy(false);
+    } catch {
+      setCopied(false);
+      if (manualCopy) { copyField.current?.focus(); copyField.current?.select(); }
+      else setManualCopy(true);
+    }
+  }
+
+  return <Modal title={t('Customer numbers')} close={close}>
+    <p className="muted"><bdi>{barberName}</bdi> · <bdi>{chairName}</bdi></p>
+    <Feedback error>{error}</Feedback>
+    {!error && !contacts && <p role="status">{t('Loading customer numbers…')}</p>}
+    {contacts && (sorted.length ? <>
+      <p>{t(sorted.length === 1 ? '{count} unique mobile number' : '{count} unique mobile numbers', { count: number(sorted.length) })}</p>
+      <ul className="customer-number-list">{sorted.map(({ name, phone }) => <li key={phone}>
+        <strong><bdi>{name || t('Customer')}</bdi></strong><bdi dir="ltr">{phone}</bdi>
+      </li>)}</ul>
+      {manualCopy && <div className="stack-form">
+        <label>{t('Copy this list')}<textarea ref={copyField} rows={4} readOnly value={copyText} /></label>
+      </div>}
+      <Feedback>{copied ? 'Names and numbers copied.' : ''}</Feedback>
+      <div className="modal-actions"><Button onClick={copy}><Copy size={17} />{t('Copy names and numbers')}</Button></div>
+    </> : <p>{t('No confirmed visits with a customer mobile number yet.')}</p>)}
+  </Modal>;
+}
+
+export function ChairLog({ call, owner }) {
   const { t } = useI18n();
   const [chairs, setChairs] = useState(null);
   const [selectedId, setSelectedId] = useState('');
   const [collection, setCollection] = useState('visits');
   const [error, setError] = useState('');
   const [version, setVersion] = useState(0);
+  const [numbersOpen, setNumbersOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -87,9 +147,13 @@ export function ChairLog({ call }) {
               <option value="visits">{t('Visit activity')}</option><option value="reservations">{t('Reservations')}</option>
             </select>
           </label>
+          {owner && <Button variant="secondary" className="log-number-button" onClick={() => setNumbersOpen(true)}>
+            <Phone size={16} />{t('Get customer numbers')}
+          </Button>}
         </div>
         <LogEntries key={`${selected.chairId}:${collection}:${version}`} selection={selected} collection={collection} call={call} />
       </> : !error && <p className="empty-state">{t(chairs ? 'No chairs available for this log.' : 'Loading chair history…')}</p>}
     </section>
+    {owner && numbersOpen && selected && <CustomerNumbers key={selected.chairId} chair={selected} call={call} close={() => setNumbersOpen(false)} />}
   </>;
 }

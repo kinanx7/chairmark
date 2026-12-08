@@ -216,7 +216,6 @@ tbody tr:not(.detail-row):hover { background: #fcf8f3; }
 [dir="rtl"] :is(.chair-select, .stack-form) select { background-position: left 9px center; }
 .stack-form .button { justify-self: start; }
 .stack-form textarea { font-family: inherit; resize: vertical; }
-.wallet-settings { margin-top: 16px; }
 .phone-input { display: flex; border: 1px solid #ded4ca; border-radius: 7px; align-items: center; background: #fff; }
 .phone-input:focus-within { outline: 3px solid #d86331; outline-offset: 3px; }
 .phone-input span { padding: 0 10px; color: #674133; border-right: 1px solid var(--line); font-weight: 750; }
@@ -306,9 +305,15 @@ tbody tr:not(.detail-row):hover { background: #fcf8f3; }
 .log-controls { display: flex; flex-wrap: wrap; gap: 12px; padding: 15px 17px 0; }
 .log-controls label { flex: 1 1 190px; min-width: 0; }
 .log-controls select { min-width: 0; }
+.log-number-button { align-self: flex-end; min-height: 43px; }
 .log-list { overflow-wrap: anywhere; }
 .log-list .status-pill { flex: none; }
 .log-more { padding: 12px 17px; }
+.customer-number-list { max-height: 42vh; overflow: auto; padding: 0; margin: 10px 0 14px; list-style: none; border-block: 1px solid var(--line); }
+.customer-number-list li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; padding: 8px 5px; }
+.customer-number-list li + li { border-top: 1px solid var(--line); }
+.customer-number-list strong { flex: 1 0 110px; min-width: 0; overflow-wrap: anywhere; }
+.customer-number-list li > bdi { font-variant-numeric: tabular-nums; }
 .renewal-alert { display: flex; align-items: flex-start; gap: 14px; padding: 19px; margin-bottom: 18px; border: 1px solid #e9b1b5; border-inline-start: 5px solid #b62934; border-radius: 12px; color: #80222c; background: #fff3f2; overflow-wrap: anywhere; }
 .renewal-alert .metric-icon { color: #a3212b; background: #fbe1e1; }
 .renewal-alert p { margin-top: 5px; }
