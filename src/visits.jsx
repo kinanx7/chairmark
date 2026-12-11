@@ -4,6 +4,7 @@ import { callableMessage, formatDate, isUnavailableChairLink } from './model';
 import { Button, Feedback, Modal } from './ui';
 import { useI18n } from './i18n';
 import { ActivityStatus, ReservationDialog, Reservations } from './reservations';
+import { DiscountOffers } from './discounts';
 
 const ChairScanner = lazy(() => import('./scanner').then((module) => ({ default: module.ChairScanner })));
 const chairPaused = 'Check-ins are paused at this chair.';
@@ -331,7 +332,7 @@ function ChairRewardSettings({ chair, close, call, refresh, notify }) {
   </Modal>;
 }
 
-export function Manager({ data, call, refresh, notify, showQr }) {
+export function Manager({ data, call, refresh, notify, showQr, showDiscounts }) {
   const { t, locale, number } = useI18n();
   const [selectedId, setSelectedId] = useState('');
   const [busy, setBusy] = useState('');
@@ -362,6 +363,7 @@ export function Manager({ data, call, refresh, notify, showQr }) {
   }
 
   return <>
+    <DiscountOffers offers={data.discounts} enabled={showDiscounts && !rewardChair} call={call} refresh={refresh} />
     <div className="page-heading"><div><h1>{t('Visit requests')}</h1><p>{t('Confirm check-ins and free haircuts for your assigned chairs.')}</p></div>
       <Button variant="secondary" onClick={refreshQueue} disabled={refreshing || Boolean(busy)}><RefreshCw size={16} />{t(refreshing ? 'Refreshing…' : 'Refresh')}</Button></div>
     {suspendedChairs.length > 0 && <section className="renewal-alert" role="alert" aria-labelledby="renewal-title">
@@ -376,6 +378,7 @@ export function Manager({ data, call, refresh, notify, showQr }) {
       <div className="panel checkin-panel manager-chair"><span className="metric-icon"><Armchair size={24} /></span>
         <div className="checkin-copy"><h2><bdi>{chair.barberName}</bdi></h2><p className="muted"><bdi>{chair.name}</bdi></p></div>
         {chair.suspended && <span className="status-pill red"><i />{t('Suspended')}</span>}
+        {!chair.suspended && chair.trialUntil > Date.now() && <span className="status-pill green"><i />{t('Trial ends {date}', { date: formatDate(chair.trialUntil, locale) })}</span>}
         {data.chairs.length > 1 && <label className="chair-select">{t('Assigned chair')}<select value={chair.id} onChange={(event) => { setSelectedId(event.target.value); setError(''); }}>
           {data.chairs.map((item) => <option key={item.id} value={item.id}>{item.barberName} · {item.name}</option>)}
         </select></label>}

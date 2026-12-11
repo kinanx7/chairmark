@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { RotateCcw, Trash2, UserRound } from 'lucide-react';
+import { RotateCcw, Search, Trash2, UserRound } from 'lucide-react';
 import { useI18n } from './i18n';
 import { callableMessage } from './model';
 import { Button, ConfirmAction, Feedback } from './ui';
@@ -9,6 +9,8 @@ const roles = { owner: 'Owner', manager: 'Chair manager', customer: 'Customer', 
 export function AccountManager({ call, notify }) {
   const { t } = useI18n();
   const [page, setPage] = useState(null);
+  const [search, setSearch] = useState('');
+  const [query, setQuery] = useState('');
   const [version, setVersion] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -16,10 +18,10 @@ export function AccountManager({ call, notify }) {
 
   useEffect(() => {
     let active = true;
-    call('listAccounts').then((result) => { if (active) setPage(result); })
+    call('listAccounts', { query }).then((result) => { if (active) setPage(result); })
       .catch((cause) => { if (active) setError(callableMessage(cause)); });
     return () => { active = false; };
-  }, [call, version]);
+  }, [call, query, version]);
 
   function refresh() {
     setError('');
@@ -27,12 +29,24 @@ export function AccountManager({ call, notify }) {
     setVersion((current) => current + 1);
   }
 
+  function submitSearch(event) {
+    event.preventDefault();
+    setQuery(search.trim());
+    refresh();
+  }
+
+  function clearSearch() {
+    setSearch('');
+    setQuery('');
+    refresh();
+  }
+
   async function loadMore() {
     setError('');
     setLoading(true);
     try {
-      const next = await call('listAccounts', { next: page.next });
-      setPage({ ...next, accounts: [...page.accounts, ...next.accounts] });
+      const next = await call('listAccounts', { next: page.next, query });
+      setPage((current) => current === page ? { ...next, accounts: [...page.accounts, ...next.accounts] } : current);
     } catch (cause) { setError(callableMessage(cause)); }
     finally { setLoading(false); }
   }
@@ -50,6 +64,16 @@ export function AccountManager({ call, notify }) {
       <Button variant="secondary" onClick={refresh} disabled={loading}>{t('Refresh')}</Button>
     </div>
     <section className="panel activity" aria-label={t('Registered accounts')}>
+      <form className="account-search" role="search" aria-label={t('Search accounts')} onSubmit={submitSearch}>
+        <label className="search">
+          <Search size={17} aria-hidden="true" />
+          <span className="sr-only">{t('Search by name, email, or phone')}</span>
+          <input type="search" dir="auto" maxLength={128} value={search} onChange={(event) => setSearch(event.target.value)}
+            placeholder={t('Search by name, email, or phone')} />
+        </label>
+        <Button type="submit" variant="secondary" disabled={loading}>{t('Search accounts')}</Button>
+        {query && <Button variant="quiet" onClick={clearSearch} disabled={loading}>{t('Clear search')}</Button>}
+      </form>
       <Feedback error>{error}</Feedback>
       {page?.accounts.length ? <ul className="activity-list log-list" aria-label={t('Registered accounts')}>
         {page.accounts.map((account) => <li key={account.uid}>
@@ -70,8 +94,11 @@ export function AccountManager({ call, notify }) {
             </>}
           </div>
         </li>)}
-      </ul> : !error && <p className="empty-state">{t(page ? 'No registered accounts.' : 'Loading accounts…')}</p>}
-      {page?.next && <div className="log-more"><Button variant="secondary" onClick={loadMore} disabled={loading}>{t(loading ? 'Please wait…' : 'Load more accounts')}</Button></div>}
+      </ul> : !error && <p className="empty-state" role="status">{t(!page ? 'Loading accounts…' : !query ? 'No registered accounts.' :
+        page.next ? 'No matches yet. Search more accounts to continue.' : 'No matching accounts.')}</p>}
+      {page?.next && <div className="log-more"><Button variant="secondary" onClick={loadMore} disabled={loading}>
+        {t(loading ? 'Please wait…' : query ? 'Search more accounts' : 'Load more accounts')}
+      </Button></div>}
     </section>
     {action && <ConfirmAction title={action.type === 'delete' ? 'Delete account' : 'Reset role'} action={action.type === 'delete' ? 'Delete account' : 'Reset role'}
       message={action.type === 'delete' ? 'This deletes the account and its loyalty balance, releases upcoming bookings, and removes their name and contact details from past logs. They can sign up again with the same email or phone number.' :

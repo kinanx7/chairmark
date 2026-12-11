@@ -9,6 +9,10 @@ export function normalizePhone(value) {
   return `+966${local}`;
 }
 
+export function chairIsPaused(chair, now = Date.now()) {
+  return Boolean(chair.suspendedAt || (chair.trialUntil && chair.trialUntil <= now && !(chair.paidUntil > now)));
+}
+
 export function chairLink(code, base = window.location.href) {
   const url = new URL(base);
   url.search = '';

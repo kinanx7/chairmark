@@ -10,6 +10,7 @@ import { clearBarberDraft, rememberBarberDraft, submitBarberDraft } from './barb
 import { HomeScreenButton } from './home-screen';
 import { isUnavailableChairLink, normalizeDigits, normalizePhone } from './model';
 import { LanguageSelect, useI18n } from './i18n';
+import { ThemeButton } from './theme';
 import { Brand, Button, Feedback, PhoneInput } from './ui';
 
 const passwordRequirements = 'Use at least 8 characters and one uppercase letter.';
@@ -48,7 +49,7 @@ function continueUrl() {
 function AuthLayout({ children }) {
   return <main className="auth-layout">
     <section className="auth-panel">
-      <div className="auth-top"><Brand /><div className="top-actions"><HomeScreenButton /><LanguageSelect /></div></div>
+      <div className="auth-top"><Brand /><div className="top-actions"><HomeScreenButton /><ThemeButton /><LanguageSelect /></div></div>
       <div className="auth-box">{children}</div>
     </section>
     <div className="auth-photo" aria-hidden="true" />

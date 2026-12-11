@@ -1,6 +1,6 @@
 import React, { Fragment, useEffect, useState } from 'react';
 import { Armchair, CalendarDays, Camera, Check, ChevronDown, ChevronRight, CirclePause, ClipboardCheck, Copy, Download, ExternalLink, Gift, Pencil, Plus, Printer, QrCode, Scissors, Search, Store, Trash2, UserRound } from 'lucide-react';
-import { chairLink, formatDate, normalizePhone } from './model';
+import { chairIsPaused, chairLink, formatDate, normalizePhone } from './model';
 import { Brand, Button, Feedback, Modal, PhoneInput } from './ui';
 import { useI18n } from './i18n';
 
@@ -12,9 +12,9 @@ const statuses = {
   empty: { label: 'No chairs', className: 'neutral' },
 };
 
-function barberStatus(chairs) {
+function barberStatus(chairs, now) {
   if (!chairs.length) return statuses.empty;
-  const suspended = chairs.filter((chair) => chair.suspendedAt).length;
+  const suspended = chairs.filter((chair) => chairIsPaused(chair, now)).length;
   if (suspended === chairs.length) return statuses.suspended;
   if (suspended) return statuses.partiallySuspended;
   return chairs.every((chair) => chair.managerPhone || chair.managerEmail) ? statuses.active : statuses.partial;
@@ -43,8 +43,9 @@ function ChairRow({ shop, chair, now, open, call, refresh, notify }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const daysLeft = Math.max(0, Math.ceil(((chair.paidUntil ?? 0) - now) / 86_400_000));
-  const suspended = Boolean(chair.suspendedAt);
+  const suspended = chairIsPaused(chair, now);
   const paid = daysLeft > 0 && !suspended;
+  const onTrial = chair.trialUntil > now && !suspended;
 
   async function markPaid() {
     setBusy(true);
@@ -64,16 +65,21 @@ function ChairRow({ shop, chair, now, open, call, refresh, notify }) {
       <span className="chair-icon"><Armchair size={19} /></span>
       <div className="chair-details"><strong><bdi>{chair.name}</bdi></strong><small>{chair.managerName ? <><bdi>{chair.managerName}</bdi> · <bdi dir="ltr">{chair.managerEmail || chair.managerPhone}</bdi></> : t('No manager assigned')}</small></div>
       {suspended && <span className="status-pill red"><i />{t('Suspended')}</span>}
+      {onTrial && <span className="status-pill green"><i />{t('Free trial active')}</span>}
       <span className="chair-reward"><Gift size={15} />{t(chair.visitsPerReward === 1 ? '{count} visit per reward' : '{count} visits per reward', {
         count: number(chair.visitsPerReward),
       })}</span>
     </div>
     <div className="chair-row-actions">
       <div className="chair-buttons">
-        <Button variant={paid ? 'paid' : 'danger'} disabled={busy} title={payLabel} onClick={markPaid}>
-          {paid ? <Check size={16} /> : <CalendarDays size={16} />}{t(busy ? 'Saving…' : paid ? 'Paid' : 'Awaiting payment')}
+        <Button variant={paid ? 'paid' : onTrial ? 'secondary' : 'danger'} disabled={busy} title={payLabel} onClick={markPaid}>
+          {paid ? <Check size={16} /> : <CalendarDays size={16} />}{t(busy ? 'Saving…' : paid ? 'Paid' : onTrial ? 'Mark paid' : 'Awaiting payment')}
         </Button>
         <Button variant="secondary" disabled={busy} onClick={() => open({ type: 'subscription', shop, chair })}>{t('Set days')}</Button>
+        <Button variant="secondary" disabled={busy} onClick={() => open({ type: 'trial', shop, chair })}>
+          <Gift size={16} aria-hidden="true" />{t('Apply free trial')}
+        </Button>
+        {onTrial && <small className="subscription-expiry">{t('Trial ends {date}', { date: formatDate(chair.trialUntil, locale) })}</small>}
         {paid && <small className="subscription-expiry" title={t('Expires {date}', { date: expiry })}>
           {t(daysLeft === 1 ? '{count} day left' : '{count} days left', { count: number(daysLeft) })}
         </small>}
@@ -115,7 +121,7 @@ function Directory({ barbers, threshold, open, full, call, refresh, notify }) {
         <thead><tr><th scope="col">{t('Barber')}</th><th scope="col">{t('Chairs')}</th><th scope="col">{t('Status')}</th><th scope="col"><span className="sr-only">{t('Actions')}</span></th></tr></thead>
         <tbody>
           {filtered.map((shop, index) => {
-            const status = barberStatus(shop.chairs);
+            const status = barberStatus(shop.chairs, now);
             const show = expanded === shop.id;
             return <Fragment key={shop.id}>
               <tr className={show ? 'expanded' : ''}>
@@ -243,7 +249,7 @@ function ChairQr({ shop, chair, notify, showLinkControls }) {
   }
 
   return <div className="qr-content">
-    {chair.suspendedAt || chair.suspended ? <Feedback error>Check-ins are paused at this chair.</Feedback> :
+    {(showLinkControls ? chairIsPaused(chair) : chair.suspended) ? <Feedback error>Check-ins are paused at this chair.</Feedback> :
       !chair.managerPhone && !chair.managerEmail && !chair.managerName && <Feedback>Assign a manager before customers can check in.</Feedback>}
     {showLinkControls && local && <label className="qr-site">{t('Published website URL')}
       <input type="url" className="qr-link" dir="ltr" placeholder="https://your-name.github.io/your-repo/" value={site} onChange={(event) => {
@@ -299,11 +305,12 @@ export function OwnerDialog({ dialog, close, call, refresh, notify }) {
   const [managerMethod, setManagerMethod] = useState(chair?.managerEmail ? 'email' : 'phone');
   const adding = type === 'barber';
   const paying = type === 'subscription';
+  const trial = type === 'trial';
   const suspending = type === 'suspend';
   const deleting = type === 'delete-chair' || type === 'delete-barber';
-  const title = paying ? 'Set subscription days' : suspending ? 'Suspend chair' : deleting ? (chair ? 'Delete chair' : 'Delete barber') :
+  const title = trial ? 'Apply free trial' : paying ? 'Set subscription days' : suspending ? 'Suspend chair' : deleting ? (chair ? 'Delete chair' : 'Delete barber') :
     adding ? 'Add a barber' : chair ? 'Edit chair' : 'Add a chair';
-  const action = paying ? 'Mark paid' : suspending || deleting ? title : adding ? 'Add barber' : chair ? 'Save chair' : 'Add chair';
+  const action = paying ? 'Mark paid' : trial || suspending || deleting ? title : adding ? 'Add barber' : chair ? 'Save chair' : 'Add chair';
 
   async function submit(event) {
     event.preventDefault();
@@ -312,7 +319,10 @@ export function OwnerDialog({ dialog, close, call, refresh, notify }) {
     setError('');
     try {
       let message;
-      if (paying) {
+      if (trial) {
+        await call('startChairTrial', { barberId: shop.id, chairId: chair.id, days: Number(form.get('days')) });
+        message = 'Free trial applied.';
+      } else if (paying) {
         await call('payChairSubscription', { barberId: shop.id, chairId: chair.id, days: Number(form.get('days')) });
         message = 'Chair subscription renewed.';
       } else if (suspending) {
@@ -344,11 +354,14 @@ export function OwnerDialog({ dialog, close, call, refresh, notify }) {
 
   if (type === 'qr') return <ChairQrDialog shop={shop} chair={chair} close={close} notify={notify} showLinkControls />;
   return <Modal title={t(title)} close={() => { if (!busy) close(); }}>
-    {!adding && !deleting && <p className="muted"><bdi>{shop.name}</bdi>{(paying || suspending) && <> · <bdi>{chair.name}</bdi></>}</p>}
+    {!adding && !deleting && <p className="muted"><bdi>{shop.name}</bdi>{(trial || paying || suspending) && <> · <bdi>{chair.name}</bdi></>}</p>}
     <form className="stack-form" onSubmit={submit}>
       {deleting ? <p>{t(chair ? 'Permanently delete {name}, its visits, and its reservations? Its QR code will stop working.' :
         'Delete {name} and all its chairs? Their QR codes will stop working and pending requests will be declined.', { name: chair?.name ?? shop.name })}</p> : suspending ?
-        <p>{t('Pause new check-ins, free haircut requests, and reservations for this chair until you record a payment?')}</p> : paying ? <>
+        <p>{t('Pause new check-ins, free haircut requests, and reservations for this chair until you record a payment?')}</p> : trial ? <>
+        <label>{t('Free trial days')}<input name="days" type="number" inputMode="numeric" min="1" max="365" step="1" placeholder="14" required autoFocus /></label>
+        <small className="muted">{t('The free trial starts today.')}</small>
+      </> : paying ? <>
         <label>{t('Subscription days')}<input name="days" type="number" inputMode="numeric" min="1" step="1" defaultValue={30} required autoFocus /></label>
         <small className="muted">{t('The subscription will run from today.')}</small>
       </> : <>

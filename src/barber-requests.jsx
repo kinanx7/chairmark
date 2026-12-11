@@ -45,7 +45,7 @@ export function PendingBarberApplication({ application, refresh }) {
   return <section className="panel settings-panel application-status">
     <span className="metric-icon"><Clock3 size={22} aria-hidden="true" /></span>
     <h1>{t('Barber request pending')}</h1>
-    <p className="muted">{t('Your contact is verified. The owner will review your request before you can manage a chair.')}</p>
+    <p className="muted">{t('Your contact is verified. Your branch and chair QR will appear here after the owner approves your request.')}</p>
     <ApplicationDetails application={application} showContact />
     <Feedback error>{error}</Feedback>
     <Button variant="secondary" onClick={check} disabled={busy}>{t(busy ? 'Please wait…' : 'Check status')}</Button>

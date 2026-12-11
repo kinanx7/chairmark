@@ -267,11 +267,15 @@ export function Complaints({ owner, chairs, call, notify }) {
   </>;
 }
 
-function AnnouncementList({ entries }) {
-  const { locale } = useI18n();
+function AnnouncementList({ entries, onDelete }) {
+  const { t, locale } = useI18n();
   return <ul className="message-list announcement-list">{entries?.map((entry) => <li key={entry.id}>
-    <h3><bdi>{entry.title}</bdi></h3>
-    <small className="muted">{formatDate(entry.createdAt, locale)}</small>
+    <div className="announcement-list-heading">
+      <div><h3><bdi>{entry.title}</bdi></h3><small className="muted">{formatDate(entry.createdAt, locale)}</small></div>
+      {onDelete && <Button variant="danger-quiet" onClick={() => onDelete(entry)}>
+        <Trash2 size={16} aria-hidden="true" />{t('Delete announcement')}
+      </Button>}
+    </div>
     <p dir="auto">{entry.message}</p>
   </li>)}</ul>;
 }
@@ -279,12 +283,13 @@ function AnnouncementList({ entries }) {
 export function Announcements({ call, notify }) {
   const { t } = useI18n();
   const feed = useMessageFeed(call, 'listAnnouncements');
+  const [deleting, setDeleting] = useState(null);
   const { send, busy, error } = useSendMessage(call, 'publishAnnouncement', () => {
     feed.reload();
     notify('Announcement published.');
   });
   return <>
-    <div className="page-heading"><h1>{t('Announcements')}</h1>
+    <div className="page-heading"><h1>{t('Announcements and updates')}</h1>
       <Button variant="secondary" onClick={feed.reload} disabled={feed.loadingMore}>{t('Refresh')}</Button>
     </div>
     <section className="panel settings-panel message-compose">
@@ -298,16 +303,31 @@ export function Announcements({ call, notify }) {
     </section>
     <section className="panel activity" aria-label={t('Published announcements')}>
       <div className="section-head"><h2>{t('Published announcements')}</h2></div>
-      <FeedStatus feed={feed} empty="No announcements yet."><AnnouncementList entries={feed.page?.entries} /></FeedStatus>
+      <FeedStatus feed={feed} empty="No announcements yet."><AnnouncementList entries={feed.page?.entries} onDelete={setDeleting} /></FeedStatus>
     </section>
+    {deleting && <ConfirmAction title="Delete announcement" action="Delete announcement"
+      message="Permanently delete this announcement for everyone?"
+      close={() => setDeleting(null)} confirm={async () => {
+        await call('deleteAnnouncement', { announcementId: deleting.id });
+        setDeleting(null);
+        feed.reload();
+        notify('Announcement deleted.');
+      }}><p><bdi>{deleting.title}</bdi></p></ConfirmAction>}
   </>;
 }
 
-function AnnouncementDialog({ call, close, onSeen }) {
+function AnnouncementDialog({ call, close, onSeen, revision }) {
   const { t } = useI18n();
   const feed = useMessageFeed(call, 'listAnnouncements');
   const [readError, setReadError] = useState('');
+  const displayedRevision = useRef(revision);
   const through = feed.page?.entries[0]?.order;
+
+  useEffect(() => {
+    if (displayedRevision.current === revision) return;
+    displayedRevision.current = revision;
+    feed.reload();
+  }, [feed.reload, revision]);
 
   useEffect(() => {
     if (!through) return undefined;
@@ -317,7 +337,7 @@ function AnnouncementDialog({ call, close, onSeen }) {
     return () => { active = false; };
   }, [call, onSeen, through]);
 
-  return <Modal title={t('Announcements')} close={close} className="message-dialog">
+  return <Modal title={t('Announcements and updates')} close={close} className="message-dialog">
     <Feedback error>{readError}</Feedback>
     <FeedStatus feed={feed} empty="No announcements yet."><AnnouncementList entries={feed.page?.entries} /></FeedStatus>
   </Modal>;
@@ -329,10 +349,10 @@ export function AnnouncementRocket({ status, call, open, close, showing }) {
   const onSeen = useCallback((through) => setSeen((current) => Math.max(current, through)), []);
   const unread = status?.latest > Math.max(status?.seen ?? 0, seen);
   return <>
-    <button type="button" className="icon-button announcement-rocket" aria-label={t(unread ? 'Unread announcements' : 'Announcements')}
-      title={t('Announcements')} aria-haspopup="dialog" onClick={open}>
+    <button type="button" className="icon-button announcement-rocket" aria-label={t(unread ? 'Unread announcements and updates' : 'Announcements and updates')}
+      title={t('Announcements and updates')} aria-haspopup="dialog" onClick={open}>
       <Rocket size={20} aria-hidden="true" />{unread && <span className="announcement-dot" aria-hidden="true" />}
     </button>
-    {showing && <AnnouncementDialog call={call} close={close} onSeen={onSeen} />}
+    {showing && <AnnouncementDialog call={call} close={close} onSeen={onSeen} revision={status?.revision} />}
   </>;
 }
