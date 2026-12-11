@@ -182,8 +182,8 @@ async function assignedChairs(identity) {
   return chairs.filter(Boolean);
 }
 
-async function managerDashboard(chairs, identity) {
-  const legacyThreshold = await threshold();
+async function managerDashboard(chairs, identity, uid) {
+  const [legacyThreshold, announcements] = await Promise.all([threshold(), announcementStatus(uid)]);
   const results = await Promise.all(chairs.map(async (chair) => {
     const { id, barberId } = chair;
     const [shop, pending, recent, bookingRequests, confirmed, declined] = await Promise.all([
@@ -201,7 +201,7 @@ async function managerDashboard(chairs, identity) {
     } : null;
   }));
   const visible = results.filter(Boolean);
-  return visible.length ? { role: 'manager', name: visible[0].managerName, chairs: visible } : null;
+  return visible.length ? { role: 'manager', name: visible[0].managerName, chairs: visible, announcements } : null;
 }
 
 async function rememberChair(uid, barberId, chairId) {
@@ -269,7 +269,7 @@ export const getDashboard = callable(async (request) => {
   if (isOwner(auth)) return ownerDashboard();
   const identity = verifiedIdentity(auth);
   const chairs = await assignedChairs(identity);
-  const manager = chairs.length ? await managerDashboard(chairs, identity) : null;
+  const manager = chairs.length ? await managerDashboard(chairs, identity, auth.uid) : null;
   return manager ?? customerDashboard(auth.uid);
 });
 
@@ -881,6 +881,132 @@ export const getChairCustomerNumbers = callable(async (request) => {
   return [...byPhone.values()];
 });
 
+const messagePageSize = 20;
+
+async function requiredManager(request) {
+  const auth = requiredAuth(request);
+  if (isOwner(auth)) throw new HttpsError('permission-denied', 'This action requires the assigned chair manager.');
+  const chairs = await assignedChairs(verifiedIdentity(auth));
+  if (!chairs.length) throw new HttpsError('permission-denied', 'This action requires the assigned chair manager.');
+  return { uid: auth.uid, chairs };
+}
+
+function messageSummary(id, entry) {
+  const { subject, managerName, barberName, chairName, createdAt, replies } = entry;
+  return { id, subject, managerName: managerName ?? '', barberName, chairName, createdAt, replied: Boolean(replies) };
+}
+
+export const listComplaints = callable(async (request) => {
+  const owner = isOwner(requiredAuth(request));
+  const uid = owner ? null : (await requiredManager(request)).uid;
+  const before = request.data?.before;
+  if (before != null && (!Number.isSafeInteger(before.time) || before.time < 1)) {
+    throw new HttpsError('invalid-argument', 'This link or request is invalid.');
+  }
+  const records = ref('complaints');
+  let query = owner ? records.orderByChild('createdAt') : records.orderByChild('managerTimeline').startAt(`${uid}:`);
+  if (before) query = query.endBefore(owner ? before.time : `${uid}:${before.time}`, id(before.id, 220));
+  else if (!owner) query = query.endAt(`${uid}:\uf8ff`);
+  const snapshot = await query.limitToLast(messagePageSize + 1).get();
+  const entries = [];
+  snapshot.forEach((entry) => { entries.push(messageSummary(entry.key, entry.val())); });
+  const next = entries.reverse().slice(0, messagePageSize);
+  const last = next.at(-1);
+  return { entries: next, before: entries.length > messagePageSize ? { time: last.createdAt, id: last.id } : null };
+});
+
+export const getComplaint = callable(async (request) => {
+  const owner = isOwner(requiredAuth(request));
+  const uid = owner ? null : (await requiredManager(request)).uid;
+  const complaintId = id(request.data?.complaintId, 220);
+  const entry = await read(`complaints/${complaintId}`);
+  if (!entry || (!owner && entry.managerId !== uid)) throw new HttpsError('not-found', 'This complaint could not be found.');
+  const replies = Object.entries(entry.replies ?? {}).map(([id, value]) => ({ id, ...value }))
+    .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+  return { ...messageSummary(complaintId, entry), message: entry.message, replies };
+});
+
+export const sendComplaint = callable(async (request) => {
+  const { uid, chairs } = await requiredManager(request);
+  const barberId = id(request.data?.barberId);
+  const chairId = id(request.data?.chairId);
+  const chair = chairs.find((item) => item.id === chairId && item.barberId === barberId);
+  if (!chair) throw new HttpsError('permission-denied', 'This action requires the assigned chair manager.');
+  const complaintId = `${uid}_${id(request.data?.requestId)}`;
+  const subject = label(request.data?.subject, 'subject', 120);
+  const message = label(request.data?.message, 'message', 2500);
+  const shop = requiredRecord(await read(`directory/${barberId}`), 'This barber could not be found.');
+  const createdAt = Date.now();
+  await transactRecord(ref(`complaints/${complaintId}`), (entry) => {
+    if (entry.createdAt) return;
+    Object.assign(entry, { managerId: uid, managerName: chair.managerName ?? '', barberId, chairId,
+      barberName: shop.name, chairName: chair.name, subject, message, createdAt, managerTimeline: `${uid}:${createdAt}` });
+  }, { allowEmpty: true });
+  return { id: complaintId };
+});
+
+export const replyToComplaint = callable(async (request) => {
+  requiredOwner(request);
+  const complaintId = id(request.data?.complaintId, 220);
+  const replyId = id(request.data?.requestId);
+  const message = label(request.data?.message, 'reply', 2500);
+  const path = `complaints/${complaintId}`;
+  requiredRecord(await read(`${path}/createdAt`), 'This complaint could not be found.');
+  const createdAt = Date.now();
+  await ref(`${path}/replies/${replyId}`).transaction((reply) => reply ?? { message, createdAt });
+  return { ok: true };
+});
+
+const announcementReadPath = (uid) => `profiles/${uid}/announcementsReadThrough`;
+
+async function announcementStatus(uid) {
+  const [latest, seen] = await Promise.all([read('announcementBoard/latest'), read(announcementReadPath(uid))]);
+  return { latest: latest ?? 0, seen: seen ?? 0 };
+}
+
+export const publishAnnouncement = callable(async (request) => {
+  requiredOwner(request);
+  const requestId = id(request.data?.requestId);
+  const title = label(request.data?.title, 'title', 120);
+  const message = label(request.data?.message, 'message', 2500);
+  const createdAt = Date.now();
+  return transactRecord(ref('announcementBoard'), (board) => {
+    const posts = board.posts ??= {};
+    const previous = Object.entries(posts).find(([, post]) => post.requestId === requestId);
+    if (previous) return { id: previous[0] };
+    const order = (board.latest ?? 0) + 1;
+    const key = String(order).padStart(12, '0');
+    posts[key] = { title, message, createdAt, order, requestId };
+    board.latest = order;
+    return { id: key };
+  }, { allowEmpty: true });
+});
+
+export const listAnnouncements = callable(async (request) => {
+  if (!isOwner(requiredAuth(request))) await requiredManager(request);
+  const before = request.data?.before;
+  let query = ref('announcementBoard/posts').orderByKey();
+  if (before != null) query = query.endBefore(id(before));
+  const snapshot = await query.limitToLast(messagePageSize + 1).get();
+  const entries = [];
+  snapshot.forEach((entry) => {
+    const { title, message, createdAt, order } = entry.val();
+    entries.push({ id: entry.key, title, message, createdAt, order });
+  });
+  const next = entries.reverse().slice(0, messagePageSize);
+  return { entries: next, before: entries.length > messagePageSize ? next.at(-1).id : null };
+});
+
+export const readAnnouncements = callable(async (request) => {
+  const { uid } = await requiredManager(request);
+  const through = request.data?.through;
+  if (!Number.isSafeInteger(through) || through < 1 || through > (await read('announcementBoard/latest') ?? 0)) {
+    throw new HttpsError('invalid-argument', 'This link or request is invalid.');
+  }
+  const { snapshot } = await ref(announcementReadPath(uid)).transaction((seen) => Math.max(seen ?? 0, through));
+  return { seen: snapshot.val() };
+});
+
 function accountIdentities(user) {
   const identities = [];
   if (user.emailVerified && validEmail(user.email)) identities.push(emailKey(user.email));
@@ -942,6 +1068,12 @@ function detachAccountRoles(database, user) {
 
 function eraseCustomerData(database, uid, now) {
   if (database.profiles) delete database.profiles[uid];
+  for (const complaint of Object.values(database.complaints ?? {})) {
+    if (complaint.managerId !== uid) continue;
+    delete complaint.managerId;
+    delete complaint.managerName;
+    delete complaint.managerTimeline;
+  }
   for (const shop of Object.values(database.shops ?? {})) {
     if (shop.cards) delete shop.cards[uid];
     for (const [key, visit] of Object.entries(shop.visits ?? {})) {

@@ -3,6 +3,7 @@
     ".read": false,
     ".write": false,
     "accountDeletions": { ".indexOn": ["expiresAt"] },
+    "complaints": { ".indexOn": ["createdAt", "managerTimeline"] },
     "shops": {
       "$barberId": {
         "visits": { ".indexOn": ["customerTimeline", "chairTimeline"] },

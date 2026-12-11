@@ -1,7 +1,7 @@
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { onIdTokenChanged, signOut } from 'firebase/auth';
-import { CalendarDays, ClipboardList, Gift, LayoutGrid, LogOut, Scissors, Store, Users } from 'lucide-react';
+import { CalendarDays, ClipboardList, Gift, LayoutGrid, LogOut, MessageSquare, Rocket, Scissors, Store, Users } from 'lucide-react';
 import '@fontsource-variable/dm-sans';
 import '@fontsource-variable/manrope';
 import '@fontsource-variable/noto-sans-arabic';
@@ -12,18 +12,24 @@ import { ChairQrDialog, Owner, OwnerDialog } from './owner';
 import { Customer, Manager } from './visits';
 import { Brand, Button, Modal } from './ui';
 import { LanguageProvider, LanguageSelect, useI18n } from './i18n';
+import { HomeScreenPrompt } from './home-screen';
 import './styles.css';
 
 const ChairLog = lazy(() => import('./log').then((module) => ({ default: module.ChairLog })));
 const AccountManager = lazy(() => import('./accounts').then((module) => ({ default: module.AccountManager })));
+const Complaints = lazy(() => import('./communications').then((module) => ({ default: module.Complaints })));
+const Announcements = lazy(() => import('./communications').then((module) => ({ default: module.Announcements })));
+const AnnouncementRocket = lazy(() => import('./communications').then((module) => ({ default: module.AnnouncementRocket })));
 const navigation = {
   overview: { label: 'Overview', icon: LayoutGrid },
   barbers: { label: 'Barbers & chairs', icon: Store },
   loyalty: { label: 'Loyalty settings', icon: Gift },
   log: { label: 'Log', icon: ClipboardList },
   accounts: { label: 'Account manager', icon: Users },
+  complaints: { label: 'Complaints', icon: MessageSquare },
+  announcements: { label: 'Announcements', icon: Rocket },
 };
-const managerNavigation = { overview: { label: 'Visit requests', icon: LayoutGrid }, log: navigation.log };
+const managerNavigation = { overview: { label: 'Visit requests', icon: LayoutGrid }, log: navigation.log, complaints: navigation.complaints };
 const roles = { owner: 'Owner', manager: 'Chair manager', customer: 'Customer' };
 
 function AccountDetails({ account, name, data, close }) {
@@ -129,14 +135,19 @@ function App() {
     catch (cause) { setNotice(cause.message); }
   }
 
-  if (!auth) return <div className="loading-screen"><Brand /><p role="alert">{t('Set the Firebase web configuration to open ChairMark.')}</p><LanguageSelect /></div>;
-  if (user === undefined) return <div className="loading-screen"><Brand /><p>{t('Loading ChairMark…')}</p></div>;
-  if (!user) return <AuthPage scanCode={scanCode} clearChairLink={clearChairLink} call={liveCall} reportVerification={setVerificationMessage} />;
-  if (awaitingEmail) return <VerifyEmail account={user} initialMessage={verificationMessage} signOut={logOut} />;
-  if (!data) return <div className="loading-screen"><Brand />{error ? <>
+  const offerHomeScreen = Boolean(auth && user !== undefined && (
+    (!user && !scanCode) || (!awaitingEmail && data?.role === 'customer' && data.name)
+  ));
+  const renderPage = (page) => <>{page}<HomeScreenPrompt enabled={offerHomeScreen} scannedChair={Boolean(scanCode)} openHomepage={clearChairLink} /></>;
+
+  if (!auth) return renderPage(<div className="loading-screen"><Brand /><p role="alert">{t('Set the Firebase web configuration to open ChairMark.')}</p><LanguageSelect /></div>);
+  if (user === undefined) return renderPage(<div className="loading-screen"><Brand /><p>{t('Loading ChairMark…')}</p></div>);
+  if (!user) return renderPage(<AuthPage scanCode={scanCode} clearChairLink={clearChairLink} call={liveCall} reportVerification={setVerificationMessage} />);
+  if (awaitingEmail) return renderPage(<VerifyEmail account={user} initialMessage={verificationMessage} signOut={logOut} />);
+  if (!data) return renderPage(<div className="loading-screen"><Brand />{error ? <>
     <p role="alert">{t(error)}</p><Button onClick={() => refresh().catch((cause) => setError(cause.message))}>{t('Retry')}</Button>
     <Button variant="quiet" onClick={logOut}>{t('Sign out')}</Button>
-  </> : <p>{t('Loading your account…')}</p>}<LanguageSelect /></div>;
+  </> : <p>{t('Loading your account…')}</p>}<LanguageSelect /></div>);
 
   const activeRole = data.role;
   const owner = activeRole === 'owner';
@@ -150,7 +161,7 @@ function App() {
   const date = new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'long', timeZone: 'Asia/Riyadh' }).format(new Date());
   const workspace = { owner: 'Owner workspace', manager: 'Manager workspace', customer: 'Customer workspace' }[activeRole];
 
-  return <div className="shell">
+  return renderPage(<div className="shell">
     <a className="skip" href="#main">{t('Skip to content')}</a>
     <aside className={`sidebar${menu ? '' : ' single-section'}`}>
       <div className="sidebar-brand"><Brand /></div>
@@ -175,6 +186,8 @@ function App() {
         <div className="breadcrumb"><span>{t(workspace)}</span><span className="crumb-divider">/</span><strong>{t(breadcrumb)}</strong></div>
         <div className="top-actions">
           <span className="date"><CalendarDays size={16} /> {date}</span>
+          {activeRole === 'manager' && <Suspense fallback={null}><AnnouncementRocket key={user.uid} call={liveCall} status={data.announcements}
+            open={() => setDialog({ type: 'announcements' })} close={closeDialog} showing={dialog?.type === 'announcements'} /></Suspense>}
           <LanguageSelect />
         </div>
       </header>
@@ -182,8 +195,12 @@ function App() {
         {error && <p className="feedback error" role="alert">{t(error)}</p>}
         {section === 'log' && <Suspense fallback={<p role="status">{t('Loading chair history…')}</p>}><ChairLog key={activeRole} call={liveCall} owner={owner} notify={setNotice} /></Suspense>}
         {owner && section === 'accounts' && <Suspense fallback={<p role="status">{t('Loading accounts…')}</p>}><AccountManager call={liveCall} notify={setNotice} /></Suspense>}
-        {owner && section !== 'log' && section !== 'accounts' && <Owner data={data} screen={section} setScreen={navigate} open={setDialog} date={date} call={liveCall} refresh={refresh} notify={setNotice} />}
-        {activeRole === 'manager' && section !== 'log' && <Manager data={data} call={liveCall} refresh={refresh} notify={setNotice}
+        {(section === 'complaints' || section === 'announcements') && <Suspense fallback={<p role="status">{t('Loading messages…')}</p>}>
+          {section === 'complaints' ? <Complaints key={activeRole} owner={owner} chairs={data.chairs} call={liveCall} notify={setNotice} /> :
+            <Announcements call={liveCall} notify={setNotice} />}
+        </Suspense>}
+        {owner && ['overview', 'barbers', 'loyalty'].includes(section) && <Owner data={data} screen={section} setScreen={navigate} open={setDialog} date={date} call={liveCall} refresh={refresh} notify={setNotice} />}
+        {activeRole === 'manager' && section === 'overview' && <Manager data={data} call={liveCall} refresh={refresh} notify={setNotice}
           showQr={(chairId) => setDialog({ type: 'manager-qr', chairId })} />}
         {activeRole === 'customer' && <Customer data={data} code={scanCode} clearChairLink={clearChairLink} call={liveCall} refresh={refresh} notify={setNotice} />}
         <footer className="main-footer"><Scissors size={14} /> <span>ChairMark</span><span className="footer-divider" /> {t('Barber loyalty')}</footer>
@@ -194,7 +211,7 @@ function App() {
     {owner && dialog && dialog.type !== 'account' && dialog.type !== 'manager-qr' &&
       <OwnerDialog dialog={dialog} close={closeDialog} call={liveCall} refresh={refresh} notify={setNotice} />}
     {notice && <div role="status" className="toast">{t(notice)}</div>}
-  </div>;
+  </div>);
 }
 
 createRoot(document.getElementById('root')).render(<LanguageProvider><App /></LanguageProvider>);
