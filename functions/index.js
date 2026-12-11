@@ -892,25 +892,39 @@ async function requiredManager(request) {
 }
 
 function messageSummary(id, entry) {
-  const { subject, managerName, barberName, chairName, createdAt, replies } = entry;
-  return { id, subject, managerName: managerName ?? '', barberName, chairName, createdAt, replied: Boolean(replies) };
+  const { subject, managerName, barberName, chairName, createdAt, replies, solvedAt } = entry;
+  return { id, subject, managerName: managerName ?? '', barberName, chairName, createdAt,
+    replied: Boolean(replies), solved: Boolean(solvedAt) };
 }
 
 export const listComplaints = callable(async (request) => {
   const owner = isOwner(requiredAuth(request));
   const uid = owner ? null : (await requiredManager(request)).uid;
-  const before = request.data?.before;
+  const { before, status = 'all' } = request.data ?? {};
+  if (!['all', 'waiting', 'solved'].includes(status) || (!owner && status !== 'all')) {
+    throw new HttpsError('invalid-argument', 'This link or request is invalid.');
+  }
   if (before != null && (!Number.isSafeInteger(before.time) || before.time < 1)) {
     throw new HttpsError('invalid-argument', 'This link or request is invalid.');
   }
   const records = ref('complaints');
-  let query = owner ? records.orderByChild('createdAt') : records.orderByChild('managerTimeline').startAt(`${uid}:`);
-  if (before) query = query.endBefore(owner ? before.time : `${uid}:${before.time}`, id(before.id, 220));
-  else if (!owner) query = query.endAt(`${uid}:\uf8ff`);
-  const snapshot = await query.limitToLast(messagePageSize + 1).get();
+  const query = owner ? records.orderByChild('createdAt').startAt(1) : records.orderByChild('managerTimeline').startAt(`${uid}:`);
   const entries = [];
-  snapshot.forEach((entry) => { entries.push(messageSummary(entry.key, entry.val())); });
-  const next = entries.reverse().slice(0, messagePageSize);
+  const batchSize = status === 'all' ? messagePageSize + 1 : 50;
+  let cursor = before;
+  for (;;) {
+    const range = cursor ? query.endBefore(owner ? cursor.time : `${uid}:${cursor.time}`, id(cursor.id, 220)) :
+      owner ? query : query.endAt(`${uid}:\uf8ff`);
+    const snapshot = await range.limitToLast(batchSize).get();
+    const batch = [];
+    snapshot.forEach((entry) => { batch.push(messageSummary(entry.key, entry.val())); });
+    batch.reverse();
+    entries.push(...(status === 'all' ? batch : batch.filter((entry) => entry.solved === (status === 'solved'))));
+    if (entries.length > messagePageSize || batch.length < batchSize) break;
+    const last = batch.at(-1);
+    cursor = { time: last.createdAt, id: last.id };
+  }
+  const next = entries.slice(0, messagePageSize);
   const last = next.at(-1);
   return { entries: next, before: entries.length > messagePageSize ? { time: last.createdAt, id: last.id } : null };
 });
@@ -920,7 +934,7 @@ export const getComplaint = callable(async (request) => {
   const uid = owner ? null : (await requiredManager(request)).uid;
   const complaintId = id(request.data?.complaintId, 220);
   const entry = await read(`complaints/${complaintId}`);
-  if (!entry || (!owner && entry.managerId !== uid)) throw new HttpsError('not-found', 'This complaint could not be found.');
+  if (!entry?.createdAt || (!owner && entry.managerId !== uid)) throw new HttpsError('not-found', 'This complaint could not be found.');
   const replies = Object.entries(entry.replies ?? {}).map(([id, value]) => ({ id, ...value }))
     .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
   return { ...messageSummary(complaintId, entry), message: entry.message, replies };
@@ -938,6 +952,7 @@ export const sendComplaint = callable(async (request) => {
   const shop = requiredRecord(await read(`directory/${barberId}`), 'This barber could not be found.');
   const createdAt = Date.now();
   await transactRecord(ref(`complaints/${complaintId}`), (entry) => {
+    if (entry.deleted) throw new HttpsError('not-found', 'This complaint could not be found.');
     if (entry.createdAt) return;
     Object.assign(entry, { managerId: uid, managerName: chair.managerName ?? '', barberId, chairId,
       barberName: shop.name, chairName: chair.name, subject, message, createdAt, managerTimeline: `${uid}:${createdAt}` });
@@ -945,15 +960,49 @@ export const sendComplaint = callable(async (request) => {
   return { id: complaintId };
 });
 
+async function updateComplaint(complaintId, change) {
+  const result = await ref(`complaints/${complaintId}`).transaction((entry) => {
+    // The first local value can be null before Firebase compares it with the server.
+    if (!entry?.createdAt) return entry;
+    return change(entry);
+  }, undefined, false);
+  if (!result.committed || !result.snapshot.child('createdAt').exists()) {
+    throw new HttpsError('not-found', 'This complaint could not be found.');
+  }
+}
+
 export const replyToComplaint = callable(async (request) => {
   requiredOwner(request);
   const complaintId = id(request.data?.complaintId, 220);
   const replyId = id(request.data?.requestId);
   const message = label(request.data?.message, 'reply', 2500);
-  const path = `complaints/${complaintId}`;
-  requiredRecord(await read(`${path}/createdAt`), 'This complaint could not be found.');
   const createdAt = Date.now();
-  await ref(`${path}/replies/${replyId}`).transaction((reply) => reply ?? { message, createdAt });
+  await updateComplaint(complaintId, (entry) => {
+    const replies = entry.replies ??= {};
+    replies[replyId] ??= { message, createdAt };
+    return entry;
+  });
+  return { ok: true };
+});
+
+export const setComplaintStatus = callable(async (request) => {
+  requiredOwner(request);
+  const complaintId = id(request.data?.complaintId, 220);
+  const solved = request.data?.solved;
+  if (typeof solved !== 'boolean') throw new HttpsError('invalid-argument', 'This link or request is invalid.');
+  const now = Date.now();
+  await updateComplaint(complaintId, (entry) => {
+    entry.solvedAt = solved ? entry.solvedAt ?? now : null;
+    return entry;
+  });
+  return { solved };
+});
+
+export const deleteComplaint = callable(async (request) => {
+  requiredOwner(request);
+  const complaintId = id(request.data?.complaintId, 220);
+  // Keep only a marker so an in-flight retry of the original send cannot restore the complaint.
+  await ref(`complaints/${complaintId}`).transaction((entry) => entry?.createdAt ? { deleted: true } : entry, undefined, false);
   return { ok: true };
 });
 

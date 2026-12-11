@@ -5,6 +5,7 @@ import {
 } from 'firebase/auth';
 import { Eye, EyeOff, Mail, QrCode, Smartphone } from 'lucide-react';
 import { auth } from './firebase';
+import { HomeScreenButton } from './home-screen';
 import { isUnavailableChairLink, normalizeDigits, normalizePhone } from './model';
 import { LanguageSelect, useI18n } from './i18n';
 import { Brand, Button, Feedback, PhoneInput } from './ui';
@@ -45,7 +46,7 @@ function continueUrl() {
 function AuthLayout({ children }) {
   return <main className="auth-layout">
     <section className="auth-panel">
-      <div className="auth-top"><Brand /><LanguageSelect /></div>
+      <div className="auth-top"><Brand /><div className="top-actions"><HomeScreenButton /><LanguageSelect /></div></div>
       <div className="auth-box">{children}</div>
     </section>
     <div className="auth-photo" aria-hidden="true" />

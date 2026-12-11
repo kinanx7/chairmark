@@ -12,7 +12,7 @@ import { ChairQrDialog, Owner, OwnerDialog } from './owner';
 import { Customer, Manager } from './visits';
 import { Brand, Button, Modal } from './ui';
 import { LanguageProvider, LanguageSelect, useI18n } from './i18n';
-import { HomeScreenPrompt } from './home-screen';
+import { HomeScreenButton, HomeScreenPrompt, HomeScreenProvider } from './home-screen';
 import './styles.css';
 
 const ChairLog = lazy(() => import('./log').then((module) => ({ default: module.ChairLog })));
@@ -188,6 +188,7 @@ function App() {
           <span className="date"><CalendarDays size={16} /> {date}</span>
           {activeRole === 'manager' && <Suspense fallback={null}><AnnouncementRocket key={user.uid} call={liveCall} status={data.announcements}
             open={() => setDialog({ type: 'announcements' })} close={closeDialog} showing={dialog?.type === 'announcements'} /></Suspense>}
+          <HomeScreenButton />
           <LanguageSelect />
         </div>
       </header>
@@ -214,4 +215,4 @@ function App() {
   </div>);
 }
 
-createRoot(document.getElementById('root')).render(<LanguageProvider><App /></LanguageProvider>);
+createRoot(document.getElementById('root')).render(<LanguageProvider><HomeScreenProvider><App /></HomeScreenProvider></LanguageProvider>);

@@ -221,7 +221,7 @@ function qrLink(code, site) {
 }
 
 function ChairQr({ shop, chair, notify, showLinkControls }) {
-  const { t } = useI18n();
+  const { t, number } = useI18n();
   const local = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
   const [site, setSite] = useState(() => local ? localStorage.getItem('chairmark-public-site') ?? '' : '');
   const link = qrLink(chair.code, site);
@@ -261,14 +261,17 @@ function ChairQr({ shop, chair, notify, showLinkControls }) {
       </header>
       <div className="chair-sign-main">
         <p className="chair-sign-barber"><bdi>{shop.name}</bdi></p>
-        <h3>{t('Scan to check in')}</h3>
+        <h3>{t('Scan to earn a free haircut')}</h3>
         <div className="chair-sign-qr">
           <img className="qr-image" src={image} alt={t('Check-in QR code for {chair} at {shop}', { chair: chair.name, shop: shop.name })} />
         </div>
+        <p className="chair-sign-camera"><Camera size={18} aria-hidden="true" />{t('Scan with your phone camera to check in.')}</p>
       </div>
       <footer className="chair-sign-footer">
-        <Camera size={19} aria-hidden="true" />
-        <p>{t('Scan with your phone camera and request your visit.')}</p>
+        <Gift size={22} aria-hidden="true" />
+        <p>{chair.visitsPerReward === 1 ? t('Your first confirmed visit earns a free haircut.') :
+          chair.visitsPerReward > 1 ? t('Earn a free haircut after {count} confirmed visits.', { count: number(chair.visitsPerReward) }) :
+            t('Every confirmed visit counts toward a free haircut.')}</p>
       </footer>
     </section>}
     <Feedback error>{link ? error : 'Enter your published HTTPS website URL.'}</Feedback>

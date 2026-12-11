@@ -1,30 +1,55 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { MessageSquare, Rocket, Send } from 'lucide-react';
+import { MessageSquare, Rocket, Send, Trash2 } from 'lucide-react';
 import { useI18n } from './i18n';
 import { callableMessage, formatDate } from './model';
-import { Button, Feedback, Modal } from './ui';
+import { Button, ConfirmAction, Feedback, Modal } from './ui';
 
-function useMessageFeed(call, endpoint) {
+function useMessageFeed(call, endpoint, { status, poll = false } = {}) {
   const [page, setPage] = useState(null);
   const [error, setError] = useState('');
   const [loadingMore, setLoadingMore] = useState(false);
+  const [hasEarlier, setHasEarlier] = useState(false);
   const [version, setVersion] = useState(0);
   const generation = useRef(0);
 
   useEffect(() => {
     let active = true;
-    call(endpoint).then((result) => { if (active) setPage(result); })
+    call(endpoint, { status }).then((result) => { if (active) { setPage(result); setError(''); } })
       .catch((cause) => { if (active) setError(callableMessage(cause)); });
     return () => { active = false; };
-  }, [call, endpoint, version]);
+  }, [call, endpoint, status, version]);
+
+  useEffect(() => {
+    if (!poll || hasEarlier || loadingMore) return undefined;
+    let active = true;
+    let pending = false;
+    async function refresh() {
+      if (pending || document.visibilityState === 'hidden') return;
+      pending = true;
+      try {
+        const result = await call(endpoint);
+        if (active) { setPage(result); setError(''); }
+      } catch {
+        // Keep the current list available if a background refresh fails.
+      } finally { pending = false; }
+    }
+    const timer = window.setInterval(refresh, 20000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [call, endpoint, poll, hasEarlier, loadingMore, version]);
 
   async function loadMore() {
     const currentGeneration = generation.current;
     setLoadingMore(true);
     setError('');
     try {
-      const next = await call(endpoint, { before: page.before });
+      const next = await call(endpoint, { status, before: page.before });
       if (currentGeneration === generation.current) {
+        setHasEarlier(true);
         setPage((current) => ({ ...next, entries: [...current.entries, ...next.entries] }));
       }
     } catch (cause) {
@@ -34,13 +59,14 @@ function useMessageFeed(call, endpoint) {
     }
   }
 
-  function reload() {
+  const reload = useCallback(() => {
     generation.current++;
     setLoadingMore(false);
+    setHasEarlier(false);
     setPage(null);
     setError('');
     setVersion((current) => current + 1);
-  }
+  }, []);
 
   return { page, error, loadingMore, loadMore, reload };
 }
@@ -109,26 +135,68 @@ function ComplaintLocation({ complaint, owner }) {
   </>;
 }
 
-function ComplaintThread({ summary, owner, call, close, onReply }) {
+function ComplaintStatus({ solved }) {
+  const { t } = useI18n();
+  return <span className={`status-pill ${solved ? 'green' : 'amber'}`}><i />{t(solved ? 'Solved' : 'Waiting for solution')}</span>;
+}
+
+function ComplaintThread({ summary, owner, call, close, onChange }) {
   const { t, locale } = useI18n();
   const [thread, setThread] = useState(null);
   const [version, setVersion] = useState(0);
   const [loadError, setLoadError] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [changing, setChanging] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [reply, setReply] = useState('');
   const { send, busy, error } = useSendMessage(call, 'replyToComplaint', () => {
+    setReply('');
     setVersion((current) => current + 1);
-    onReply();
+    onChange('Reply sent.');
   });
 
   useEffect(() => {
     let active = true;
-    call('getComplaint', { complaintId: summary.id }).then((result) => {
-      if (active) { setThread(result); setLoadError(''); }
-    }).catch((cause) => { if (active) setLoadError(callableMessage(cause)); });
-    return () => { active = false; };
-  }, [call, summary.id, version]);
+    async function load() {
+      try {
+        const result = await call('getComplaint', { complaintId: summary.id });
+        if (active) { setThread(result); setLoadError(''); }
+      } catch (cause) {
+        if (!active) return;
+        if (cause.code === 'functions/not-found') onChange('This complaint could not be found.', true);
+        else setLoadError(callableMessage(cause));
+      }
+    }
+    load();
+    const timer = owner ? null : window.setInterval(() => {
+      if (document.visibilityState !== 'hidden') load();
+    }, 20000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [call, summary.id, version, owner, onChange]);
 
-  return <Modal title={<bdi>{summary.subject}</bdi>} close={() => { if (!busy) close(); }} className="message-dialog">
-    <p className="muted"><ComplaintLocation complaint={summary} owner={owner} /></p>
+  async function changeStatus() {
+    setChanging(true);
+    setActionError('');
+    try {
+      const { solved } = await call('setComplaintStatus', { complaintId: summary.id, solved: !thread.solved });
+      setThread((current) => ({ ...current, solved }));
+      onChange(solved ? 'Complaint marked as solved.' : 'Complaint reopened.');
+    } catch (cause) {
+      if (cause.code === 'functions/not-found') onChange('This complaint could not be found.', true);
+      else setActionError(callableMessage(cause));
+    } finally { setChanging(false); }
+  }
+
+  if (deleting) return <ConfirmAction title="Delete complaint" action="Delete complaint"
+    message="Permanently delete this complaint and its replies for you and the chair manager?"
+    close={() => setDeleting(false)} confirm={async () => {
+      await call('deleteComplaint', { complaintId: summary.id });
+      onChange('Complaint deleted.', true);
+    }}><p><bdi>{summary.subject}</bdi></p></ConfirmAction>;
+
+  return <Modal title={<bdi>{summary.subject}</bdi>} close={() => { if (!busy && !changing) close(); }} className="message-dialog">
+    <div className="complaint-meta"><p className="muted"><ComplaintLocation complaint={summary} owner={owner} /></p>
+      <ComplaintStatus solved={thread?.solved ?? summary.solved} /></div>
     <Feedback error>{loadError}</Feedback>
     {thread ? <>
       <article className="thread-message">
@@ -140,26 +208,49 @@ function ComplaintThread({ summary, owner, call, close, onReply }) {
         <p dir="auto">{reply.message}</p>
       </article>)}
       {owner && <form className="stack-form" onSubmit={(event) => send(event, { complaintId: summary.id })}>
-        <label>{t('Reply')}<textarea name="message" dir="auto" rows={3} maxLength={2500} disabled={busy} required /></label>
+        <label>{t('Reply')}<textarea name="message" dir="auto" rows={3} maxLength={2500} value={reply}
+          onChange={(event) => setReply(event.target.value)} disabled={busy || changing} required /></label>
         <Feedback error>{error}</Feedback>
-        <div className="modal-actions"><Button type="submit" disabled={busy}>{t(busy ? 'Please wait…' : 'Send reply')}</Button></div>
+        <div className="modal-actions"><Button type="submit" disabled={busy || changing}>{t(busy ? 'Please wait…' : 'Send reply')}</Button></div>
       </form>}
+      {owner && <div className="complaint-controls">
+        <Feedback error>{actionError}</Feedback>
+        <Button variant="secondary" onClick={changeStatus} disabled={busy || changing}>
+          {t(changing ? 'Please wait…' : thread.solved ? 'Reopen complaint' : 'Mark as solved')}
+        </Button>
+        <Button variant="danger" onClick={() => setDeleting(true)} disabled={busy || changing}><Trash2 size={16} aria-hidden="true" />{t('Delete complaint')}</Button>
+      </div>}
     </> : !loadError && <p role="status">{t('Loading messages…')}</p>}
   </Modal>;
 }
 
 export function Complaints({ owner, chairs, call, notify }) {
   const { t, locale } = useI18n();
-  const feed = useMessageFeed(call, 'listComplaints');
+  const [status, setStatus] = useState('all');
+  const feed = useMessageFeed(call, 'listComplaints', { status, poll: !owner });
   const [selected, setSelected] = useState(null);
+  const onChange = useCallback((message, close = false) => {
+    if (close) setSelected(null);
+    feed.reload();
+    notify(message);
+  }, [feed.reload, notify]);
   return <>
     <div className="page-heading"><h1>{t('Complaints')}</h1>
       <Button variant="secondary" onClick={feed.reload} disabled={feed.loadingMore}>{t('Refresh')}</Button>
     </div>
     {!owner && <ComplaintForm chairs={chairs} call={call} onSent={() => { feed.reload(); notify('Complaint sent.'); }} />}
     <section className="panel activity" aria-label={t(owner ? 'Received complaints' : 'Your complaints')}>
-      <div className="section-head"><h2>{t(owner ? 'Received complaints' : 'Your complaints')}</h2></div>
-      <FeedStatus feed={feed} empty="No complaints yet.">
+      <div className="section-head complaint-heading"><h2>{t(owner ? 'Received complaints' : 'Your complaints')}</h2>
+        {owner && <label className="complaint-filter">{t('Filter by status')}<select value={status} onChange={(event) => {
+          setStatus(event.target.value);
+          feed.reload();
+        }}>
+          <option value="all">{t('All complaints')}</option>
+          <option value="waiting">{t('Waiting for solution')}</option>
+          <option value="solved">{t('Solved')}</option>
+        </select></label>}
+      </div>
+      <FeedStatus feed={feed} empty={status === 'all' ? 'No complaints yet.' : 'No complaints with this status.'}>
         <ul className="message-list">{feed.page?.entries.map((entry) => <li key={entry.id}>
           <button type="button" className="complaint-row" aria-haspopup="dialog" onClick={() => setSelected(entry)}>
             <span className="chair-icon"><MessageSquare size={18} aria-hidden="true" /></span>
@@ -167,13 +258,12 @@ export function Complaints({ owner, chairs, call, notify }) {
               <small><ComplaintLocation complaint={entry} owner={owner} /></small>
               <small>{formatDate(entry.createdAt, locale)}</small>
             </span>
-            <span className={`status-pill ${entry.replied ? 'green' : 'amber'}`}><i />{t(entry.replied ? 'Replied' : 'Waiting for reply')}</span>
+            <ComplaintStatus solved={entry.solved} />
           </button>
         </li>)}</ul>
       </FeedStatus>
     </section>
-    {selected && <ComplaintThread key={selected.id} summary={selected} owner={owner} call={call} close={() => setSelected(null)}
-      onReply={() => { feed.reload(); notify('Reply sent.'); }} />}
+    {selected && <ComplaintThread key={selected.id} summary={selected} owner={owner} call={call} close={() => setSelected(null)} onChange={onChange} />}
   </>;
 }
 
