@@ -5,7 +5,7 @@ import { callableMessage } from './model';
 
 export function Brand() {
   const { t } = useI18n();
-  return <div className="brand"><span className="brand-mark"><Scissors size={23} strokeWidth={2.25} /></span><span><bdi>ChairMark<span className="brand-period">.</span></bdi><small>{t('BARBER LOYALTY')}</small></span></div>;
+  return <div className="brand"><span className="brand-mark"><Scissors size={23} strokeWidth={2.25} /></span><span><bdi>ChairMarks<span className="brand-period">.</span></bdi><small>{t('BARBER LOYALTY')}</small></span></div>;
 }
 
 export function Button({ children, variant = 'primary', type = 'button', className = '', ...props }) {

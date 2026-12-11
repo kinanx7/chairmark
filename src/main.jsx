@@ -140,8 +140,8 @@ function App() {
   ));
   const renderPage = (page) => <>{page}<HomeScreenPrompt enabled={offerHomeScreen} scannedChair={Boolean(scanCode)} openHomepage={clearChairLink} /></>;
 
-  if (!auth) return renderPage(<div className="loading-screen"><Brand /><p role="alert">{t('Set the Firebase web configuration to open ChairMark.')}</p><LanguageSelect /></div>);
-  if (user === undefined) return renderPage(<div className="loading-screen"><Brand /><p>{t('Loading ChairMark…')}</p></div>);
+  if (!auth) return renderPage(<div className="loading-screen"><Brand /><p role="alert">{t('Set the Firebase web configuration to open ChairMarks.')}</p><LanguageSelect /></div>);
+  if (user === undefined) return renderPage(<div className="loading-screen"><Brand /><p>{t('Loading ChairMarks…')}</p></div>);
   if (!user) return renderPage(<AuthPage scanCode={scanCode} clearChairLink={clearChairLink} call={liveCall} reportVerification={setVerificationMessage} />);
   if (awaitingEmail) return renderPage(<VerifyEmail account={user} initialMessage={verificationMessage} signOut={logOut} />);
   if (!data) return renderPage(<div className="loading-screen"><Brand />{error ? <>
@@ -204,7 +204,7 @@ function App() {
         {activeRole === 'manager' && section === 'overview' && <Manager data={data} call={liveCall} refresh={refresh} notify={setNotice}
           showQr={(chairId) => setDialog({ type: 'manager-qr', chairId })} />}
         {activeRole === 'customer' && <Customer data={data} code={scanCode} clearChairLink={clearChairLink} call={liveCall} refresh={refresh} notify={setNotice} />}
-        <footer className="main-footer"><Scissors size={14} /> <span>ChairMark</span><span className="footer-divider" /> {t('Barber loyalty')}</footer>
+        <footer className="main-footer"><Scissors size={14} /> <span>ChairMarks</span><span className="footer-divider" /> {t('Barber loyalty')}</footer>
       </main>
     </div>
     {dialog?.type === 'account' && <AccountDetails account={user} name={accountName} data={data} close={closeDialog} />}

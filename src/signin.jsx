@@ -175,8 +175,8 @@ export function AuthPage({ scanCode, clearChairLink, call, reportVerification })
     setNotice('');
   }
 
-  const heading = emailMode ? (resetting ? 'Reset your password' : signingUp ? 'Create your account' : 'Sign in to ChairMark') :
-    confirmation ? 'Check your messages' : checkIn ? 'Verify your mobile number to check in' : 'Sign in to ChairMark';
+  const heading = emailMode ? (resetting ? 'Reset your password' : signingUp ? 'Create your account' : 'Sign in to ChairMarks') :
+    confirmation ? 'Check your messages' : checkIn ? 'Verify your mobile number to check in' : 'Sign in to ChairMarks';
   const button = emailMode ? (resetting ? 'Send reset link' : signingUp ? 'Create account' : 'Sign in') :
     confirmation ? 'Verify code' : 'Send SMS code';
 

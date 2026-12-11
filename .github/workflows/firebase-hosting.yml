@@ -1,4 +1,4 @@
-name: Deploy ChairMark to GitHub Pages
+name: Deploy ChairMarks to Firebase Hosting
 
 on:
   push:
@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: github-pages
+  group: chairmarks-firebase-hosting
   cancel-in-progress: false
 
 jobs:
@@ -36,19 +36,32 @@ jobs:
           done
       - run: npm ci
       - run: npm run build
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
+          name: chairmarks-dist
           path: dist
+          if-no-files-found: error
+          retention-days: 1
+
   deploy:
+    if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     permissions:
-      pages: write
+      contents: read
       id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/deploy-pages@v4
-        id: deployment
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          name: chairmarks-dist
+          path: dist
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: projects/555913306858/locations/global/workloadIdentityPools/chairmarks-github/providers/github-main
+          service_account: chairmarks-hosting-deploy@gen-lang-client-0329226143.iam.gserviceaccount.com
+      - name: Deploy chairmarks.com
+        run: npx --yes firebase-tools@15.18.0 deploy --only hosting --project gen-lang-client-0329226143 --non-interactive

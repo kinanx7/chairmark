@@ -104,20 +104,20 @@ export function HomeScreenPrompt({ enabled, scannedChair, openHomepage }) {
   if (installed) return null;
 
   return <>
-    {platform && enabled && !dismissed && ready && <aside className="home-screen-hud" aria-label={t('Add ChairMark to your home screen')}>
+    {platform && enabled && !dismissed && ready && <aside className="home-screen-hud" aria-label={t('Add ChairMarks to your home screen')}>
       <img src={`${import.meta.env.BASE_URL}icons/chairmark-192.png`} width="42" height="42" alt="" />
       <div className="home-screen-action">
-        <strong>ChairMark</strong>
+        <strong>ChairMarks</strong>
         <Button onClick={addToHomeScreen} disabled={busy}>{t('Add to Home Screen')}</Button>
       </div>
       <button type="button" className="icon-button" aria-label={t('Dismiss home screen prompt')} onClick={dismiss} disabled={busy}>
         <X size={19} aria-hidden="true" />
       </button>
     </aside>}
-    {showGuide && <Modal title={t('Add ChairMark to your home screen')} close={closeGuide}>
-      {platform && scannedChair && <Button variant="secondary" onClick={openHomepage}>{t('Open the ChairMark homepage first')}</Button>}
+    {showGuide && <Modal title={t('Add ChairMarks to your home screen')} close={closeGuide}>
+      {platform && scannedChair && <Button variant="secondary" onClick={openHomepage}>{t('Open the ChairMarks homepage first')}</Button>}
       {platform ? <ol className="home-screen-steps">{guide[platform].map((step) => <li key={step}>{t(step)}</li>)}</ol> :
-        <p>{t('Open ChairMark on your phone, then tap Add to Home Screen in the header.')}</p>}
+        <p>{t('Open ChairMarks on your phone, then tap Add to Home Screen in the header.')}</p>}
       <div className="modal-actions"><Button onClick={closeGuide}>{t('Done')}</Button></div>
     </Modal>}
   </>;

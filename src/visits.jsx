@@ -269,7 +269,7 @@ export function Customer({ data, code, clearChairLink, call, refresh, notify }) 
     return () => { active = false; };
   }, [call, clearChairLink, code, refresh, scannedChairId, scanIsSaved]);
 
-  if (!data.name) return <><div className="page-heading"><div><h1>{t('Welcome to ChairMark')}</h1><p>{t('Your visits and free haircuts in one place.')}</p></div></div><ProfileForm chair={chair} call={call} refresh={refresh} /></>;
+  if (!data.name) return <><div className="page-heading"><div><h1>{t('Welcome to ChairMarks')}</h1><p>{t('Your visits and free haircuts in one place.')}</p></div></div><ProfileForm chair={chair} call={call} refresh={refresh} /></>;
 
   return <>
     <div className="page-heading"><div><h1>{t('My visits')}</h1><p>{t('Hi, {name}. See your progress toward a free haircut.', { name: data.name.split(' ')[0] })}</p></div>

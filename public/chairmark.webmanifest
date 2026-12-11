@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "ChairMark",
-  "short_name": "ChairMark",
+  "name": "ChairMarks",
+  "short_name": "ChairMarks",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

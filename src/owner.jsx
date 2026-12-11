@@ -278,7 +278,7 @@ function ChairQr({ shop, chair, notify, showLinkControls }) {
     {showLinkControls && link && <input aria-label={t('Chair check-in link')} className="qr-link" dir="ltr" readOnly value={link} onFocus={(event) => event.target.select()} />}
     <div className="modal-actions qr-actions">
       {showLinkControls && <Button variant="secondary" onClick={copy} disabled={!link}><Copy size={16} />{t('Copy link')}</Button>}
-      {image && <><Button onClick={() => window.print()}><Printer size={16} />{t('Print chair sign')}</Button><a className="button secondary" href={image} download={`chairmark-${chair.id}.png`}><Download size={16} />{t('Download QR')}</a></>}
+      {image && <><Button onClick={() => window.print()}><Printer size={16} />{t('Print chair sign')}</Button><a className="button secondary" href={image} download={`chairmarks-${chair.id}.png`}><Download size={16} />{t('Download QR')}</a></>}
       {showLinkControls && link && <a className="button quiet" href={link} target="_blank" rel="noreferrer"><ExternalLink size={16} />{t('Open check-in')}</a>}
     </div>
   </div>;

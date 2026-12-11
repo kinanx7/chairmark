@@ -1,6 +1,6 @@
-# ChairMark
+# ChairMarks
 
-ChairMark gives each barber its own record with named chairs, assigned managers, and printable check-in signs. Members sign in with a verified email and password or a Saudi mobile number verified by SMS. Customers enter their name on their first sign-in. Verified email addresses and mobile numbers determine chair manager access. The verified owner email opens the owner dashboard.
+ChairMarks gives each barber its own record with named chairs, assigned managers, and printable check-in signs. Members sign in with a verified email and password or a Saudi mobile number verified by SMS. Customers enter their name on their first sign-in. Verified email addresses and mobile numbers determine chair manager access. The verified owner email opens the owner dashboard.
 
 ## Run the website locally
 
@@ -12,10 +12,23 @@ Install Node.js 24.12 or newer and run `npm ci` and `npm run dev`. Open the URL 
 4. Open **QR code → Print chair sign** to print the barber and chair details with the check-in code. Print from the published site or enter its HTTPS URL in the local QR dialog. Customers can use their phone camera or the **Scan QR code** button in the app.
 5. Use **Awaiting payment** or **Paid** on a chair to record a payment and start a new 30-day term. **Set days** starts a new term for the number of days you enter. The button turns red when the term expires. Use **Suspend** to pause new check-ins, free haircut requests, and reservations for that chair. The chair manager sees a renewal alert. Recording a payment reactivates the same printed QR code.
 
-## Deploy to Firebase and GitHub Pages
+## Publish the website to Firebase Hosting
+
+Push to `main` from GitHub Desktop to build and publish the website to Firebase Hosting. Check **Deploy ChairMarks to Firebase Hosting** under the repository's **Actions** tab for the deployment result.
+
+For a manual deploy, build against the Firebase web configuration in `.env.local` from the repository root.
+
+```sh
+npm run build
+firebase deploy --only hosting --project gen-lang-client-0329226143
+```
+
+Generate chair QR codes from the published customer address at `https://chairmarks.com/`.
+
+## Set up the Firebase backend
 
 1. Create or select a dedicated Firebase project and link Cloud Billing on the Blaze plan. Register a Web app and copy its API key, auth domain, project ID, and app ID. Create the default **Realtime Database** in locked mode in Belgium (`europe-west1`) to match the Cloud Functions region. [Firebase phone authentication requirements](https://firebase.google.com/docs/auth/faq-and-troubleshooting) · [Realtime Database locations](https://firebase.google.com/docs/database/locations)
-2. In Firebase Authentication, enable **Phone** and **Email/Password**. Under **Authentication → Settings**, require a password of at least eight characters with an uppercase letter, allow SMS to **Saudi Arabia (SA)**, and add the site’s hostname (for example, `your-account.github.io`) to **Authorized domains**. Add `127.0.0.1` for verification links and password resets started on the local site. Use hostnames without paths. [Phone authentication setup](https://firebase.google.com/docs/auth/web/phone-auth) · [Password policies](https://docs.cloud.google.com/identity-platform/docs/password-policy)
+2. In Firebase Authentication, enable **Phone** and **Email/Password**. Under **Authentication → Settings**, require a password of at least eight characters with an uppercase letter, allow SMS to **Saudi Arabia (SA)**, and add the site’s hostname (for example, `chairmarks.com`) to **Authorized domains**. Add `127.0.0.1` for verification links and password resets started on the local site. Use hostnames without paths. [Phone authentication setup](https://firebase.google.com/docs/auth/web/phone-auth) · [Password policies](https://docs.cloud.google.com/identity-platform/docs/password-policy)
 3. Set the four `VITE_FIREBASE_*` values in `.env.local` from your Web app config. Set `CHAIRMARK_OWNER_EMAIL` and `CHAIRMARK_DATABASE_URL` in `functions/.env.<project-id>`. The database URL comes from the Realtime Database panel. These configuration files stay local. From the repository root, install the function dependencies with `npm --prefix functions ci`, then deploy to the dedicated project.
 
    ```sh
@@ -23,14 +36,14 @@ Install Node.js 24.12 or newer and run `npm ci` and `npm run dev`. Open the URL 
    firebase deploy --project YOUR_PROJECT_ID --only database,functions
    ```
 
-4. Push the source to the `main` branch of your GitHub repository. Under **Settings → Secrets and variables → Actions → Variables**, set the four `VITE_FIREBASE_*` repository variables listed in `.env.example` to the values from the registered Firebase Web app. Under **Settings → Pages**, select **GitHub Actions** as the source. Run **Deploy ChairMark to GitHub Pages** under **Actions**. [GitHub Pages custom workflows](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-for-github-pages)
+4. Under **Settings → Secrets and variables → Actions → Variables** in GitHub, set the four `VITE_FIREBASE_*` repository variables listed in `.env.example` to the values from the registered Firebase Web app. The Hosting workflow uses Workload Identity Federation restricted to the ChairMarks repository and its `main` branch. When setting up a different project or repository, configure its federation provider and deployment service account before using automatic deployments. [Google Cloud deployment pipeline authentication](https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines)
 
    If you created a new empty repository, run these commands in this folder with your repository URL:
 
    ```sh
    git init -b main
    git add .
-   git commit -m "Build ChairMark barber loyalty app"
+   git commit -m "Build ChairMarks barber loyalty app"
    git remote add origin https://github.com/YOUR_USERNAME/YOUR_REPOSITORY.git
    git push -u origin main
    ```
@@ -40,13 +53,13 @@ Install Node.js 24.12 or newer and run `npm ci` and `npm run dev`. Open the URL 
 ## Visit and reward rules
 
 - A visit counts when the assigned chair manager confirms it. A customer can have one open request at a chair at a time.
-- When a customer opens a chair QR link, they can verify their mobile number and enter their name on first use. ChairMark then opens check-in for the scanned chair. Returning customers can check in as soon as they’re signed in.
+- When a customer opens a chair QR link, they can verify their mobile number and enter their name on first use. ChairMarks then opens check-in for the scanned chair. Returning customers can check in as soon as they’re signed in.
 - Credits belong to the barber where they were earned. Each chair sets how many of those credits are needed for a free haircut. Existing chairs start with their previous reward target.
 - A reward request uses the target in force when the customer submits it. Confirmation spends those credits once. Existing visit credits stay available when the target changes.
 - Chairs without managers still have a printable QR code. Customer check-ins open once a manager is assigned. Reassigning a chair transfers its pending requests to the new manager.
 - Deleting a chair permanently removes its QR code, saved-chair entries, visits, and reservations. Existing loyalty credits stay with the barber. Deleting a barber deactivates its chairs and declines pending requests.
 - Customers can reserve a time from a chair QR or choose an available chair from **My visits**. The manager can accept the requested time, choose another time when accepting, or decline. Times use Saudi Arabia time. An accepted reservation appears under **Reservations** and earns a visit credit after the usual check-in and approval.
-- Opening a chair QR after signing in saves that chair to **Saved chairs**, even before a check-in. Customers can open **View progress** from a saved chair or its loyalty card, and use **Book appointment** to make a reservation. ChairMark also adds chairs it can identify from existing visit and reservation history.
+- Opening a chair QR after signing in saves that chair to **Saved chairs**, even before a check-in. Customers can open **View progress** from a saved chair or its loyalty card, and use **Book appointment** to make a reservation. ChairMarks also adds chairs it can identify from existing visit and reservation history.
 - The progress card reveals one tile per confirmed visit credit. Once all tiles are revealed, the green **Free haircut** tile sends a request to the chair manager. The manager can adjust the target for an assigned chair with **Edit reward rule**.
 - Managers can open **Show chair QR** for the selected assigned chair to display or reprint its check-in sign.
 - **Log** shows chair status, visits, rewards, and reservations, along with customer names and verified contact information where available. The owner can see all chairs, including archived ones. Managers can see only chairs currently assigned to them.
