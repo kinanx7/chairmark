@@ -4,6 +4,7 @@
     ".write": false,
     "accountDeletions": { ".indexOn": ["expiresAt"] },
     "complaints": { ".indexOn": ["createdAt", "managerTimeline"] },
+    "barberRequests": { ".indexOn": ["pendingAt"] },
     "shops": {
       "$barberId": {
         "visits": { ".indexOn": ["customerTimeline", "chairTimeline"] },

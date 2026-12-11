@@ -5,6 +5,8 @@ import {
 } from 'firebase/auth';
 import { Eye, EyeOff, Mail, QrCode, Smartphone } from 'lucide-react';
 import { auth } from './firebase';
+import { BarberApplicationFields, barberApplicationFields } from './barber-requests';
+import { clearBarberDraft, rememberBarberDraft, submitBarberDraft } from './barber-draft';
 import { HomeScreenButton } from './home-screen';
 import { isUnavailableChairLink, normalizeDigits, normalizePhone } from './model';
 import { LanguageSelect, useI18n } from './i18n';
@@ -88,8 +90,10 @@ export function AuthPage({ scanCode, clearChairLink, call, reportVerification })
   const [chair, setChair] = useState(null);
   const [captchaVersion, setCaptchaVersion] = useState(0);
   const verifier = useRef(null);
+  const phoneApplication = useRef(null);
   const emailMode = method === 'email';
-  const signingUp = emailMode && mode === 'signUp';
+  const barberSignup = mode === 'barber';
+  const signingUp = emailMode && (mode === 'signUp' || barberSignup);
   const resetting = emailMode && mode === 'reset';
   const checkIn = scanCode && !chair?.suspended;
 
@@ -127,7 +131,17 @@ export function AuthPage({ scanCode, clearChairLink, call, reportVerification })
     if (password.length < 8 || !/[A-Z]/.test(password)) throw new Error(passwordRequirements);
     if (password !== form.get('confirmPassword')) throw new Error('The passwords do not match.');
 
+    const application = barberSignup ? { ...barberApplicationFields(form), contact: address } : null;
+    if (application) rememberBarberDraft(application);
     const credential = await createUserWithEmailAndPassword(auth, address, password);
+    if (application) {
+      try {
+        await call('saveBarberApplication', application);
+        clearBarberDraft(address);
+      } catch {
+        // The signup browser can retry the draft after the email address is verified.
+      }
+    }
     try {
       await sendEmailVerification(credential.user, { url: continueUrl() });
       reportVerification({ notice: 'Verification email sent.' });
@@ -138,13 +152,22 @@ export function AuthPage({ scanCode, clearChairLink, call, reportVerification })
 
   async function submitPhone(form) {
     if (confirmation) {
-      await confirmation.confirm(normalizeDigits(form.get('code').trim()));
+      const credential = await confirmation.confirm(normalizeDigits(form.get('code').trim()));
+      if (barberSignup && phoneApplication.current) {
+        const application = phoneApplication.current;
+        await call('saveBarberApplication', application);
+        clearBarberDraft(application.contact);
+      } else if (barberSignup) await submitBarberDraft(credential.user, call);
       return;
     }
     const number = normalizePhone(phone);
     try {
       verifier.current ??= new RecaptchaVerifier(auth, 'sms-recaptcha', { size: 'invisible', badge: 'inline' });
       const result = await signInWithPhoneNumber(auth, number, verifier.current);
+      if (barberSignup) {
+        phoneApplication.current = { ...barberApplicationFields(form), contact: number };
+        rememberBarberDraft(phoneApplication.current);
+      }
       setVerifiedNumber(number);
       setConfirmation(result);
     } catch (cause) {
@@ -170,12 +193,18 @@ export function AuthPage({ scanCode, clearChairLink, call, reportVerification })
   }
 
   function changeMode(next) {
+    if (confirmation) {
+      if (phoneApplication.current) clearBarberDraft(phoneApplication.current.contact);
+      phoneApplication.current = null;
+      setConfirmation(null);
+      resetPhoneVerifier();
+    }
     setMode(next);
     setError('');
     setNotice('');
   }
 
-  const heading = emailMode ? (resetting ? 'Reset your password' : signingUp ? 'Create your account' : 'Sign in to ChairMarks') :
+  const heading = barberSignup && !confirmation ? 'Sign up as a barber' : emailMode ? (resetting ? 'Reset your password' : signingUp ? 'Create your account' : 'Sign in to ChairMarks') :
     confirmation ? 'Check your messages' : checkIn ? 'Verify your mobile number to check in' : 'Sign in to ChairMarks';
   const button = emailMode ? (resetting ? 'Send reset link' : signingUp ? 'Create account' : 'Sign in') :
     confirmation ? 'Verify code' : 'Send SMS code';
@@ -185,14 +214,18 @@ export function AuthPage({ scanCode, clearChairLink, call, reportVerification })
     {chair?.suspended && <Feedback error>Check-ins are paused at this chair.</Feedback>}
     <span className="metric-icon auth-icon">{emailMode ? <Mail size={23} /> : <Smartphone size={23} />}</span>
     <h1>{t(heading)}</h1>
+    {!scanCode && mode === 'signIn' && !confirmation && <p className="muted">{t('QR check-ins, haircut rewards, and booking for Saudi barbershops.')}</p>}
+    {barberSignup && !confirmation && <p className="muted">{t('Verify your contact to send your chair request to the owner.')}</p>}
     <div className="auth-method" role="group" aria-label={t('Sign-in method')}>
-      <button type="button" aria-pressed={emailMode} disabled={busy} onClick={() => { setMethod('email'); changeMode('signIn'); }}><Mail size={17} />{t('Email')}</button>
-      <button type="button" aria-pressed={!emailMode} disabled={busy} onClick={() => { setMethod('phone'); changeMode('signIn'); }}><Smartphone size={17} />{t('Mobile number')}</button>
+      <button type="button" aria-pressed={emailMode} disabled={busy} onClick={() => { if (!emailMode) { setMethod('email'); changeMode(barberSignup ? 'barber' : 'signIn'); } }}><Mail size={17} />{t('Email')}</button>
+      <button type="button" aria-pressed={!emailMode} disabled={busy} onClick={() => { if (emailMode) { setMethod('phone'); changeMode(barberSignup ? 'barber' : 'signIn'); } }}><Smartphone size={17} />{t('Mobile number')}</button>
     </div>
     {!emailMode && <p className="muted">{t(confirmation ? 'Enter the six-digit code sent to {number}.' : checkIn ?
-      'Enter your Saudi mobile number. After the SMS code, first-time customers will be asked for their name.' :
+      'Enter your Saudi mobile number. After the SMS code, first-time customers will be asked for their name.' : barberSignup ?
+        'Enter your Saudi mobile number to verify your barber account.' :
       'Enter your Saudi mobile number to get a sign-in code by SMS.', { number: verifiedNumber })}</p>}
-    <form key={emailMode ? mode : 'phone'} className="stack-form" onSubmit={submit}>
+    <form key={mode} className="stack-form" onSubmit={submit}>
+      {barberSignup && !confirmation && <BarberApplicationFields />}
       {emailMode ? <>
         <label>{t('Email address')}<input type="email" dir="ltr" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" required /></label>
         {!resetting && <PasswordField autoComplete={signingUp ? 'new-password' : 'current-password'} />}
@@ -200,7 +233,7 @@ export function AuthPage({ scanCode, clearChairLink, call, reportVerification })
           <small className="muted">{t(passwordRequirements)}</small>
           <PasswordField autoComplete="new-password" confirmation />
         </>}
-      </> : confirmation ? <label>{t('Verification code')}<input name="code" dir="ltr" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9٠-٩۰-۹০-৯]{6}" maxLength={6} placeholder="123456" required autoFocus /></label> :
+      </> : confirmation ? <label>{t('Verification code')}<input name="code" dir="ltr" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9٠-٩۰-۹০-৯०-९]{6}" maxLength={6} placeholder="123456" required autoFocus /></label> :
         <label>{t('Mobile number')}<PhoneInput value={phone} onChange={(event) => setPhone(event.target.value)} required /></label>}
       {!emailMode && !confirmation && <small className="muted">{t('Google receives your phone number to send the code and help prevent abuse.')}</small>}
       <Feedback error>{error}</Feedback><Feedback>{notice}</Feedback>
@@ -212,10 +245,16 @@ export function AuthPage({ scanCode, clearChairLink, call, reportVerification })
       </button>
       {mode === 'signIn' && <button className="text-button" disabled={busy} onClick={() => changeMode('reset')}>{t('Forgot password?')}</button>}
     </div>}
+    {!scanCode && !resetting && !confirmation && <div className="auth-links">
+      {barberSignup ? !emailMode && <button type="button" className="text-button" disabled={busy} onClick={() => changeMode('signIn')}>{t('Back to sign-in')}</button> :
+        <Button variant="secondary" className="barber-signup" disabled={busy} onClick={() => changeMode('barber')}>{t('Sign up as a barber')}</Button>}
+    </div>}
     {!emailMode && error === smsUnavailable && <div className="auth-links">
       <button type="button" className="text-button" onClick={() => { setMethod('email'); changeMode('signIn'); }}>{t('Continue with email')}</button>
     </div>}
     {!emailMode && confirmation && <button className="text-button" disabled={busy} onClick={() => {
+      if (phoneApplication.current) clearBarberDraft(phoneApplication.current.contact);
+      phoneApplication.current = null;
       setConfirmation(null);
       setError('');
       resetPhoneVerifier();

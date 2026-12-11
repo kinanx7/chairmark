@@ -4,7 +4,7 @@ import { useI18n } from './i18n';
 import { callableMessage } from './model';
 import { Button, ConfirmAction, Feedback } from './ui';
 
-const roles = { owner: 'Owner', manager: 'Chair manager', customer: 'Customer' };
+const roles = { owner: 'Owner', manager: 'Chair manager', customer: 'Customer', applicant: 'Pending barber' };
 
 export function AccountManager({ call, notify }) {
   const { t } = useI18n();
@@ -61,7 +61,7 @@ export function AccountManager({ call, notify }) {
           <div className="log-entry-actions">
             <span className={`status-pill ${account.pendingDeletion ? 'red' : 'neutral'}`}><i />{t(account.pendingDeletion ? 'Deletion pending' : roles[account.role])}</span>
             {!account.protected && <>
-              {account.role === 'manager' && !account.pendingDeletion && <Button variant="secondary" onClick={() => setAction({ type: 'reset', account })}>
+              {['manager', 'applicant'].includes(account.role) && !account.pendingDeletion && <Button variant="secondary" onClick={() => setAction({ type: 'reset', account })}>
                 <RotateCcw size={16} aria-hidden="true" />{t('Reset role')}
               </Button>}
               <Button variant="danger-quiet" onClick={() => setAction({ type: 'delete', account })}>

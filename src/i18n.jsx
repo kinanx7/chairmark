@@ -1,9 +1,13 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { Globe2 } from 'lucide-react';
 import { translations } from './translations';
+import turkish from './locales/tr.json';
+import hindi from './locales/hi.json';
+import urdu from './locales/ur.json';
 
-const names = { en: 'English', ar: 'العربية', bn: 'বাংলা' };
-const localeNames = { en: 'en-GB', ar: 'ar-SA-u-ca-gregory', bn: 'bn-BD' };
+const names = { en: 'English', ar: 'العربية', bn: 'বাংলা', tr: 'Türkçe', hi: 'हिन्दी', ur: 'اردو' };
+const localeNames = { en: 'en-GB', ar: 'ar-SA-u-ca-gregory', bn: 'bn-BD', tr: 'tr-TR', hi: 'hi-IN', ur: 'ur-PK' };
+const addedTranslations = { tr: turkish, hi: hindi, ur: urdu };
 const LanguageContext = createContext(null);
 
 export function LanguageProvider({ children }) {
@@ -15,15 +19,16 @@ export function LanguageProvider({ children }) {
 
   useEffect(() => {
     document.documentElement.lang = language;
-    document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr';
+    document.documentElement.dir = ['ar', 'ur'].includes(language) ? 'rtl' : 'ltr';
     localStorage.setItem('chairmark-language', language);
   }, [language]);
 
   const value = useMemo(() => {
     const locale = localeNames[language];
     function t(message, values = {}) {
-      const translated = translations[message]?.[language === 'ar' ? 0 : 1];
-      const text = language === 'en' ? message : translated ?? message;
+      const translated = language === 'ar' ? translations[message]?.[0] :
+        language === 'bn' ? translations[message]?.[1] : addedTranslations[language]?.[message];
+      const text = translated ?? message;
       return text.replace(/\{(\w+)\}/g, (match, key) => values[key] ?? match);
     }
     return { language, setLanguage, t, locale, number: (amount) => new Intl.NumberFormat(locale).format(amount) };

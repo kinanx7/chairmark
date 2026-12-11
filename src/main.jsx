@@ -1,13 +1,16 @@
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { onIdTokenChanged, signOut } from 'firebase/auth';
-import { CalendarDays, ClipboardList, Gift, LayoutGrid, LogOut, MessageSquare, Rocket, Scissors, Store, Users } from 'lucide-react';
+import { CalendarDays, ClipboardList, Gift, LayoutGrid, LogOut, MessageSquare, Rocket, Scissors, Store, UserRoundPlus, Users } from 'lucide-react';
 import '@fontsource-variable/dm-sans';
 import '@fontsource-variable/manrope';
 import '@fontsource-variable/noto-sans-arabic';
 import '@fontsource-variable/noto-sans-bengali';
+import '@fontsource-variable/noto-sans-devanagari';
 import { auth, liveCall } from './firebase';
 import { AuthPage, VerifyEmail } from './signin';
+import { clearBarberDraft, submitBarberDraft } from './barber-draft';
+import { BarberRequests, PendingBarberApplication } from './barber-requests';
 import { ChairQrDialog, Owner, OwnerDialog } from './owner';
 import { Customer, Manager } from './visits';
 import { Brand, Button, Modal } from './ui';
@@ -23,6 +26,7 @@ const AnnouncementRocket = lazy(() => import('./communications').then((module) =
 const navigation = {
   overview: { label: 'Overview', icon: LayoutGrid },
   barbers: { label: 'Barbers & chairs', icon: Store },
+  barberRequests: { label: 'Barber requests', icon: UserRoundPlus },
   loyalty: { label: 'Loyalty settings', icon: Gift },
   log: { label: 'Log', icon: ClipboardList },
   accounts: { label: 'Account manager', icon: Users },
@@ -30,7 +34,7 @@ const navigation = {
   announcements: { label: 'Announcements', icon: Rocket },
 };
 const managerNavigation = { overview: { label: 'Visit requests', icon: LayoutGrid }, log: navigation.log, complaints: navigation.complaints };
-const roles = { owner: 'Owner', manager: 'Chair manager', customer: 'Customer' };
+const roles = { owner: 'Owner', manager: 'Chair manager', customer: 'Customer', applicant: 'Pending barber' };
 
 function AccountDetails({ account, name, data, close }) {
   const { t } = useI18n();
@@ -80,7 +84,10 @@ function App() {
     const version = ++loadVersion.current;
     const uid = auth?.currentUser?.uid;
     let result;
-    try { result = await liveCall('getDashboard'); }
+    try {
+      await submitBarberDraft(auth?.currentUser, liveCall);
+      result = await liveCall('getDashboard');
+    }
     catch (cause) {
       if (cause.details?.reason !== 'account-deleted' || uid !== auth?.currentUser?.uid) throw cause;
       await signOut(auth);
@@ -131,7 +138,7 @@ function App() {
   }
 
   async function logOut() {
-    try { await signOut(auth); setData(null); setDialog(null); setError(''); setVerificationMessage(null); setScreen('overview'); }
+    try { await signOut(auth); clearBarberDraft(); setData(null); setDialog(null); setError(''); setVerificationMessage(null); setScreen('overview'); }
     catch (cause) { setNotice(cause.message); }
   }
 
@@ -153,13 +160,13 @@ function App() {
   const owner = activeRole === 'owner';
   const menu = owner ? navigation : activeRole === 'manager' ? managerNavigation : null;
   const section = menu && Object.hasOwn(menu, screen) ? screen : 'overview';
-  const breadcrumb = menu ? menu[section].label : 'My visits';
+  const breadcrumb = menu ? menu[section].label : activeRole === 'applicant' ? 'Barber request' : 'My visits';
   const accountName = owner ? 'Kinan Rahal' : data.name || t(roles[activeRole]);
   const initials = accountName.split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
   const managerQr = activeRole === 'manager' && dialog?.type === 'manager-qr' && data.chairs.find((chair) => chair.id === dialog.chairId && chair.code);
   const closeDialog = () => setDialog(null);
   const date = new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'long', timeZone: 'Asia/Riyadh' }).format(new Date());
-  const workspace = { owner: 'Owner workspace', manager: 'Manager workspace', customer: 'Customer workspace' }[activeRole];
+  const workspace = { owner: 'Owner workspace', manager: 'Manager workspace', customer: 'Customer workspace', applicant: 'Barber request' }[activeRole];
 
   return renderPage(<div className="shell">
     <a className="skip" href="#main">{t('Skip to content')}</a>
@@ -170,7 +177,8 @@ function App() {
         <nav aria-label={t('Workspace')}>
           {menu ? Object.entries(menu).map(([key, item]) => <button key={key} type="button" className={`nav-item ${section === key ? 'selected' : ''}`}
             aria-current={section === key ? 'page' : undefined} onClick={() => navigate(key)}><item.icon size={19} />{t(item.label)}</button>) :
-            <span className="nav-item selected" aria-current="page"><Gift size={19} />{t(breadcrumb)}</span>}
+            <span className="nav-item selected" aria-current="page">
+              {activeRole === 'applicant' ? <UserRoundPlus size={19} /> : <Gift size={19} />}{t(breadcrumb)}</span>}
         </nav>
       </div>
       <div className="sidebar-bottom">
@@ -194,6 +202,7 @@ function App() {
       </header>
       <main id="main" className="main">
         {error && <p className="feedback error" role="alert">{t(error)}</p>}
+        {owner && section === 'barberRequests' && <BarberRequests barbers={data.barbers} call={liveCall} refresh={refresh} notify={setNotice} />}
         {section === 'log' && <Suspense fallback={<p role="status">{t('Loading chair history…')}</p>}><ChairLog key={activeRole} call={liveCall} owner={owner} notify={setNotice} /></Suspense>}
         {owner && section === 'accounts' && <Suspense fallback={<p role="status">{t('Loading accounts…')}</p>}><AccountManager call={liveCall} notify={setNotice} /></Suspense>}
         {(section === 'complaints' || section === 'announcements') && <Suspense fallback={<p role="status">{t('Loading messages…')}</p>}>
@@ -204,6 +213,7 @@ function App() {
         {activeRole === 'manager' && section === 'overview' && <Manager data={data} call={liveCall} refresh={refresh} notify={setNotice}
           showQr={(chairId) => setDialog({ type: 'manager-qr', chairId })} />}
         {activeRole === 'customer' && <Customer data={data} code={scanCode} clearChairLink={clearChairLink} call={liveCall} refresh={refresh} notify={setNotice} />}
+        {activeRole === 'applicant' && <PendingBarberApplication application={data.application} refresh={refresh} />}
         <footer className="main-footer"><Scissors size={14} /> <span>ChairMarks</span><span className="footer-divider" /> {t('Barber loyalty')}</footer>
       </main>
     </div>

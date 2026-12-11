@@ -68,6 +68,17 @@ function verifiedIdentity(auth) {
   throw new HttpsError('permission-denied', 'Sign in with a verified email or Saudi mobile number.');
 }
 
+const barberRequestPath = (uid) => `barberRequests/${uid}`;
+
+function barberRequestView(uid, entry) {
+  const { name, shopName, area, chairName, email, phone, pendingAt } = entry;
+  return { uid, name, shopName, area, chairName, email, phone, pendingAt };
+}
+
+function isPendingBarber(entry, identity) {
+  return entry?.status === 'pending' && entry.identity === identity;
+}
+
 function managerKey(chair) {
   return chair?.managerEmail ? emailKey(chair.managerEmail) : chair?.managerPhone || '';
 }
@@ -270,8 +281,124 @@ export const getDashboard = callable(async (request) => {
   const identity = verifiedIdentity(auth);
   const chairs = await assignedChairs(identity);
   const manager = chairs.length ? await managerDashboard(chairs, identity, auth.uid) : null;
-  return manager ?? customerDashboard(auth.uid);
+  if (manager) return manager;
+  const applicationRef = ref(barberRequestPath(auth.uid));
+  let application = await read(barberRequestPath(auth.uid));
+  if (application?.status === 'draft' && application.identity === identity) {
+    const pendingAt = Date.now();
+    const result = await applicationRef.transaction((entry) => {
+      if (entry === null) return null;
+      return entry?.status === 'draft' && entry.identity === identity ? { ...entry, status: 'pending', pendingAt } : entry;
+    }, undefined, false);
+    application = result.snapshot.val();
+  }
+  if (isPendingBarber(application, identity)) {
+    return { role: 'applicant', name: application.name, application: barberRequestView(auth.uid, application) };
+  }
+  return customerDashboard(auth.uid);
 });
+
+export const saveBarberApplication = callable(async (request) => {
+  const auth = requiredAuth(request);
+  if (auth.token.email?.toLowerCase() === ownerEmail.value().trim().toLowerCase()) {
+    throw new HttpsError('permission-denied', 'The owner account is protected.');
+  }
+  const input = request.data ?? {};
+  const isDraft = auth.token.firebase?.sign_in_provider === 'password' && validEmail(auth.token.email) && auth.token.email_verified !== true;
+  const identity = isDraft ? emailKey(auth.token.email) : verifiedIdentity(auth);
+  const email = identity.startsWith('email_') ? auth.token.email.toLowerCase() : '';
+  const phone = email ? '' : identity;
+  if (input.contact !== (email || phone)) throw new HttpsError('failed-precondition', 'Verify the contact used for this barber application.');
+  if (!isDraft && (await assignedChairs(identity)).length) return { status: 'approved' };
+  const entry = {
+    name: label(input.name, 'name'),
+    shopName: label(input.shopName, 'barbershop name'),
+    area: input.area ? label(input.area, 'area') : '',
+    chairName: label(input.chairName, 'chair name'),
+    email, phone, identity, status: isDraft ? 'draft' : 'pending',
+    ...(!isDraft && { pendingAt: Date.now() }),
+  };
+  const record = ref(barberRequestPath(auth.uid));
+  const result = await record.transaction((current) => {
+    if (current?.identity === identity && ['pending', 'approved'].includes(current.status)) return current;
+    return entry;
+  }, undefined, false);
+  const status = result.snapshot.val()?.status;
+  if (!result.committed || !status) throw new HttpsError('aborted', 'Something went wrong. Please try again.');
+  if (await read(`accountDeletions/${auth.uid}`)) {
+    await record.remove();
+    throw new HttpsError('unauthenticated', 'This account was deleted. Sign up again to continue.', { reason: 'account-deleted' });
+  }
+  return { status };
+});
+
+export const listBarberRequests = callable(async (request) => {
+  requiredOwner(request);
+  const before = request.data?.before;
+  const query = ref('barberRequests').orderByChild('pendingAt').startAt(1);
+  if (before != null && (!Number.isSafeInteger(before.time) || before.time < 1 ||
+    typeof before.uid !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(before.uid))) {
+    throw new HttpsError('invalid-argument', 'This link or request is invalid.');
+  }
+  const snapshot = await (before ? query.endBefore(before.time, before.uid) : query).limitToLast(21).get();
+  const requests = [];
+  snapshot.forEach((item) => { requests.push(barberRequestView(item.key, item.val())); });
+  requests.reverse();
+  const more = requests.length > 20;
+  const entries = requests.slice(0, 20);
+  const last = entries.at(-1);
+  return { requests: entries, before: more ? { time: last.pendingAt, uid: last.uid } : null };
+});
+
+export const approveBarberRequest = callable(async (request) => {
+  const { uid, user } = await managedAccount(request);
+  const applicant = requiredRecord(await read(barberRequestPath(uid)), 'This barber request could not be found.');
+  if (applicant.status === 'approved') return { barberId: applicant.barberId, chairId: applicant.chairId };
+  if (applicant.status !== 'pending' || !user || user.disabled || !accountIdentities(user).includes(applicant.identity)) {
+    throw new HttpsError('failed-precondition', 'The applicant must have a verified email or mobile number.');
+  }
+  const existingBarber = request.data?.barberId ? id(request.data.barberId) : null;
+  const barberId = existingBarber ?? ref('directory').push().key;
+  const chairId = ref(`${shopPath(barberId)}/chairs`).push().key;
+  const chairName = label(request.data?.chairName, 'chair name');
+  const code = randomBytes(18).toString('base64url');
+  const now = Date.now();
+  return transactRecord(ref(), (database) => {
+    const entry = requiredRecord(database.barberRequests?.[uid], 'This barber request could not be found.');
+    if (entry.status === 'approved') return { barberId: entry.barberId, chairId: entry.chairId };
+    if (entry.status !== 'pending' || entry.identity !== applicant.identity || database.accountDeletions?.[uid]) {
+      throw new HttpsError('failed-precondition', 'The applicant must have a verified email or mobile number.');
+    }
+    const directory = database.directory ??= {};
+    const shops = database.shops ??= {};
+    if (existingBarber) {
+      requiredRecord(directory[barberId], 'This barber could not be found.');
+      requireActiveShop(shops[barberId] ?? {});
+    } else {
+      const match = Object.entries(directory).find(([key, shop]) => !shops[key]?.deletedAt &&
+        sameBarberLabel(shop.name, entry.shopName) && sameBarberLabel(shop.area ?? '', entry.area));
+      if (match) throw new HttpsError('already-exists', 'This barbershop already exists. Select it before approving.');
+      directory[barberId] = { name: entry.shopName, area: entry.area, createdAt: now };
+    }
+    const shop = shops[barberId] ??= {};
+    const chairs = shop.chairs ??= {};
+    if (Object.values(chairs).some((chair) => !chair.deletedAt && sameBarberLabel(chair.name, chairName))) {
+      throw new HttpsError('already-exists', 'This chair name is already used at this barbershop.');
+    }
+    chairs[chairId] = { name: chairName, code, createdAt: now, managerName: entry.name,
+      managerEmail: entry.email, managerPhone: entry.phone,
+      visitsPerReward: database.program?.newChairThreshold ?? database.program?.threshold ?? 5 };
+    (database.chairCodes ??= {})[code] = { barberId, chairId };
+    const assignments = database.managerAssignments ??= {};
+    (assignments[entry.identity] ??= {})[chairId] = barberId;
+    database.barberRequests[uid] = { status: 'approved', identity: entry.identity, barberId, chairId };
+    return { barberId, chairId };
+  });
+});
+
+function sameBarberLabel(first, second) {
+  return first.normalize('NFKC').trim().toLowerCase() === second.normalize('NFKC').trim().toLowerCase();
+}
 
 export const saveProfile = callable(async (request) => {
   const auth = requiredAuth(request);
@@ -465,7 +592,10 @@ async function resolveChair(code) {
 async function requireCustomer(request) {
   const auth = requiredAuth(request);
   const identity = verifiedIdentity(auth);
-  if (isOwner(auth) || (await assignedChairs(identity)).length) throw new HttpsError('permission-denied', 'Sign in with a customer account.');
+  const [chairs, application] = await Promise.all([assignedChairs(identity), read(barberRequestPath(auth.uid))]);
+  if (isOwner(auth) || chairs.length || isPendingBarber(application, identity)) {
+    throw new HttpsError('permission-denied', 'Sign in with a customer account.');
+  }
   return auth.uid;
 }
 
@@ -507,11 +637,14 @@ export const requestVisit = callable(async (request) => {
   const direct = kind === 'reward' && request.data?.code == null;
   const { barberId, chairId } = direct ? { barberId: id(request.data?.barberId), chairId: id(request.data?.chairId) } :
     await resolveChair(request.data?.code);
-  const [shop, name, assignments, legacy, saved] = await Promise.all([
+  const [shop, name, assignments, legacy, saved, application] = await Promise.all([
     read(`directory/${barberId}`), read(`profiles/${uid}/name`), assignedChairs(identity), kind === 'reward' ? threshold() : 0,
     direct ? read(`profiles/${uid}/savedChairs/${barberId}/${chairId}`) : true,
+    read(barberRequestPath(uid)),
   ]);
-  if (isOwner(auth) || assignments.length) throw new HttpsError('permission-denied', 'Sign in with a customer account to request a visit.');
+  if (isOwner(auth) || assignments.length || isPendingBarber(application, identity)) {
+    throw new HttpsError('permission-denied', 'Sign in with a customer account to request a visit.');
+  }
   if (saved !== true) throw new HttpsError('failed-precondition', 'Save this chair by scanning its QR code first.');
   const barber = requiredRecord(shop, 'This barber could not be found.');
   requiredRecord(name, 'Add your name before requesting a visit.');
@@ -1090,12 +1223,14 @@ export const listAccounts = callable(async (request) => {
   const { users, pageToken } = await getAuth(app).listUsers(30, cursor ?? undefined);
   const accounts = await Promise.all(users.map(async (user) => {
     const owner = protectedAccount(user);
-    const [name, assignments, deletion] = await Promise.all([
+    const [name, assignments, deletion, application] = await Promise.all([
       read(`profiles/${user.uid}/name`), Promise.all(accountIdentities(user).map(assignedChairs)), read(`accountDeletions/${user.uid}`),
+      read(barberRequestPath(user.uid)),
     ]);
     const [manager] = assignments.flat();
-    return { uid: user.uid, name: name || manager?.managerName || user.displayName || '', email: user.email ?? '', phone: user.phoneNumber ?? '',
-      role: owner ? 'owner' : manager ? 'manager' : 'customer', protected: owner, pendingDeletion: Boolean(deletion) };
+    return { uid: user.uid, name: name || manager?.managerName || application?.name || user.displayName || '', email: user.email ?? '', phone: user.phoneNumber ?? '',
+      role: owner ? 'owner' : manager ? 'manager' : application?.status === 'pending' ? 'applicant' : 'customer',
+      protected: owner, pendingDeletion: Boolean(deletion) };
   }));
   return { accounts, next: pageToken ?? null };
 });
@@ -1117,6 +1252,7 @@ function detachAccountRoles(database, user) {
 
 function eraseCustomerData(database, uid, now) {
   if (database.profiles) delete database.profiles[uid];
+  if (database.barberRequests) delete database.barberRequests[uid];
   for (const complaint of Object.values(database.complaints ?? {})) {
     if (complaint.managerId !== uid) continue;
     delete complaint.managerId;
@@ -1147,10 +1283,11 @@ function eraseCustomerData(database, uid, now) {
 }
 
 export const resetAccountRole = callable(async (request) => {
-  const { user } = await managedAccount(request);
+  const { uid, user } = await managedAccount(request);
   requiredRecord(user, 'This account could not be found.');
   return transactRecord(ref(), (database) => {
     detachAccountRoles(database, user);
+    if (database.barberRequests) delete database.barberRequests[uid];
     return { ok: true };
   }, { allowEmpty: true });
 });

@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://chairmarks.com/sitemap.xml

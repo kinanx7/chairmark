@@ -15,8 +15,9 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-html[lang="ar"] { font-family: 'Noto Sans Arabic Variable', Arial, sans-serif; --heading: 'Noto Sans Arabic Variable', Arial, sans-serif; }
+html:is([lang="ar"], [lang="ur"]) { font-family: 'Noto Sans Arabic Variable', Arial, sans-serif; --heading: 'Noto Sans Arabic Variable', Arial, sans-serif; }
 html[lang="bn"] { font-family: 'Noto Sans Bengali Variable', Arial, sans-serif; --heading: 'Noto Sans Bengali Variable', Arial, sans-serif; }
+html[lang="hi"] { font-family: 'Noto Sans Devanagari Variable', Arial, sans-serif; --heading: 'Noto Sans Devanagari Variable', Arial, sans-serif; }
 [lang="ar"] :is(h1, h2, h3, .hero-kicker, .nav-label, .brand small),
 [lang="bn"] :is(h1, h2, h3, .hero-kicker, .nav-label, .brand small) { letter-spacing: 0; }
 body { margin: 0; min-width: 320px; }
@@ -326,6 +327,10 @@ body:has(dialog[open], input:focus, textarea:focus, select:focus, .toast) .home-
 .auth-method button { display: flex; gap: 7px; justify-content: center; align-items: center; flex: 1; min-height: 36px; padding: 5px; background: transparent; color: var(--muted); border: 1px solid transparent; border-radius: 7px; font-weight: 700; }
 .auth-method button[aria-pressed="true"] { color: var(--accent); background: #fff; border-color: #eee0d5; }
 .auth-links { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding-top: 7px; }
+.barber-signup.button { color: var(--accent); }
+.application-status { max-width: 640px; }
+.application-status h1 { margin-block: 8px; }
+.application-status .profile-details { margin-block: 14px; }
 .verify-actions { display: grid; gap: 9px; margin-top: 16px; }
 .auth-photo { background: #302016 url('./assets/barbershop.webp') 62% center / cover no-repeat; }
 .scan-tag { margin: 0 0 10px; color: var(--accent); font-weight: 750; }

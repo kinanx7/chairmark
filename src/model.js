@@ -1,5 +1,5 @@
 export function normalizeDigits(value) {
-  return value.replace(/[٠-٩۰-۹০-৯]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹০১২৩৪৫৬৭৮৯'.indexOf(digit) % 10));
+  return value.replace(/[٠-٩۰-۹০-৯०-९]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹০১২৩৪৫৬৭৮९०१२३४५६७८९'.indexOf(digit) % 10));
 }
 
 export function normalizePhone(value) {
