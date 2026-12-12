@@ -20,13 +20,13 @@ function ReportDetails({ report, call, close, reviewed }) {
   }
 
   return <Modal title={t('Check-in report')} close={() => { if (!busy) close(); }} className="message-dialog">
-    <p><strong><bdi>{report.customerName || t('Deleted account')}</bdi></strong> · <bdi>{report.barberName}</bdi></p>
-    <p className="muted">{t('{count} accepted check-ins', { count: number(report.count) })}</p>
+    <p><strong><bdi>{report.customerName || t('Deleted account')}</bdi></strong> · <bdi>{report.managerName || t('Deleted account')}</bdi></p>
+    <p className="muted">{t('{count} consecutive days', { count: number(report.count) })}</p>
     <h3>{t('Recent approvals')}</h3>
     <ol className="activity-list report-evidence">
       {report.recent.map((entry, index) => <li key={index}>
         <div>
-          <strong><bdi>{entry.chairName}</bdi>{entry.managerName && <> · <bdi>{entry.managerName}</bdi></>}</strong>
+          <strong><bdi>{entry.barberName}</bdi> · <bdi>{entry.chairName}</bdi></strong>
           {entry.requestedAt != null && <small>{t('Requested {time}', { time: formatDate(entry.requestedAt, locale) })}</small>}
           <small>{t('Accepted {time}', { time: formatDate(entry.confirmedAt, locale) })}</small>
         </div>
@@ -74,7 +74,7 @@ export function CheckInReports({ call, openCount, refresh, notify }) {
   }
 
   return <>
-    <div className="page-heading"><div><h1>{t('Reports')}</h1><p>{t('Review customers with three or more accepted check-ins at the same barbershop.')}</p></div>
+    <div className="page-heading"><div><h1>{t('Reports')}</h1><p>{t('Review customers with accepted check-ins on three consecutive days with the same chair manager.')}</p></div>
       <Button variant="secondary" onClick={() => setVersion((current) => current + 1)}>{t('Refresh')}</Button>
     </div>
     <section className="panel activity" aria-label={t('Check-in reports')}>
@@ -83,8 +83,8 @@ export function CheckInReports({ call, openCount, refresh, notify }) {
       {page?.entries.length ? <ul className="activity-list log-list">
         {page.entries.map((report) => <li key={report.id}>
           <span className="chair-icon"><Flag size={18} aria-hidden="true" /></span>
-          <div className="log-entry-details"><strong><bdi>{report.customerName || t('Deleted account')}</bdi> · <bdi>{report.barberName}</bdi></strong>
-            <small>{t('{count} accepted check-ins', { count: number(report.count) })} · {formatDate(report.updatedAt, locale)}</small>
+          <div className="log-entry-details"><strong><bdi>{report.customerName || t('Deleted account')}</bdi> · <bdi>{report.managerName || t('Deleted account')}</bdi></strong>
+            <small>{t('{count} consecutive days', { count: number(report.count) })} · {formatDate(report.updatedAt, locale)}</small>
           </div>
           <div className="log-entry-actions">
             <span className={`status-pill ${report.reviewedAt ? 'green' : 'amber'}`}><i />{t(report.reviewedAt ? 'Reviewed' : 'Needs review')}</span>

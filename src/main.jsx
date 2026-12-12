@@ -1,7 +1,7 @@
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { onIdTokenChanged, signOut } from 'firebase/auth';
-import { BadgePercent, CalendarDays, ClipboardList, Flag, Gift, LayoutGrid, LogOut, MessageSquare, Rocket, Scissors, Star, Store, UserRoundPlus, Users } from 'lucide-react';
+import { BadgePercent, CalendarDays, ClipboardList, Flag, Gift, LayoutGrid, LogOut, Mail, MessageSquare, Rocket, Scissors, Star, Store, UserRoundPlus, Users } from 'lucide-react';
 import '@fontsource-variable/dm-sans';
 import '@fontsource-variable/manrope';
 import '@fontsource-variable/noto-sans-arabic';
@@ -17,13 +17,15 @@ import { ChairQrDialog, Owner, OwnerDialog } from './owner';
 import { Customer, Manager } from './visits';
 import { ShopRatings } from './ratings';
 import { Brand, Button, Modal } from './ui';
-import { LanguageProvider, LanguageSelect, useI18n } from './i18n';
+import { LanguageProvider, useI18n } from './i18n';
 import { HomeScreenButton, HomeScreenPrompt, HomeScreenProvider } from './home-screen';
-import { ThemeButton, ThemeProvider } from './theme';
+import { ThemeProvider } from './theme';
+import { SettingsButton, submitOfferChoice } from './settings';
 import './styles.css';
 
 const ChairLog = lazy(() => import('./log').then((module) => ({ default: module.ChairLog })));
 const AccountManager = lazy(() => import('./accounts').then((module) => ({ default: module.AccountManager })));
+const Advertise = lazy(() => import('./advertise').then((module) => ({ default: module.Advertise })));
 const Complaints = lazy(() => import('./communications').then((module) => ({ default: module.Complaints })));
 const Announcements = lazy(() => import('./communications').then((module) => ({ default: module.Announcements })));
 const CheckInReports = lazy(() => import('./check-in-reports').then((module) => ({ default: module.CheckInReports })));
@@ -38,10 +40,11 @@ const navigation = {
   log: { label: 'Log', icon: ClipboardList },
   reports: { label: 'Reports', icon: Flag },
   accounts: { label: 'Account manager', icon: Users },
+  advertise: { label: 'Advertise', icon: Mail },
   complaints: { label: 'Complaints', icon: MessageSquare },
   announcements: { label: 'Announcements and updates', icon: Rocket },
 };
-const managerNavigation = { overview: { label: 'Visit requests', icon: LayoutGrid }, log: navigation.log, complaints: navigation.complaints };
+const managerNavigation = { overview: { label: 'Visit requests', icon: LayoutGrid }, log: navigation.log, ratings: navigation.ratings, complaints: navigation.complaints };
 const pendingManagerNavigation = { overview: managerNavigation.overview };
 const customerNavigation = { overview: { label: 'My visits', icon: Gift }, ratings: navigation.ratings };
 const roles = { owner: 'Owner', manager: 'Chair manager', customer: 'Customer', applicant: 'Chair manager' };
@@ -97,6 +100,7 @@ function App() {
     let result;
     try {
       await submitBarberDraft(auth?.currentUser, liveCall);
+      await submitOfferChoice(auth?.currentUser, liveCall).catch(() => {});
       result = await liveCall('getDashboard');
     }
     catch (cause) {
@@ -158,14 +162,14 @@ function App() {
   ));
   const renderPage = (page) => <>{page}<HomeScreenPrompt enabled={offerHomeScreen} scannedChair={Boolean(scanCode)} openHomepage={clearChairLink} /></>;
 
-  if (!auth) return renderPage(<div className="loading-screen"><Brand /><p role="alert">{t('Set the Firebase web configuration to open ChairMarks.')}</p><LanguageSelect /></div>);
+  if (!auth) return renderPage(<div className="loading-screen"><Brand /><p role="alert">{t('Set the Firebase web configuration to open ChairMarks.')}</p><SettingsButton /></div>);
   if (user === undefined) return renderPage(<div className="loading-screen"><Brand /><p>{t('Loading ChairMarks…')}</p></div>);
   if (!user) return renderPage(<AuthPage scanCode={scanCode} clearChairLink={clearChairLink} call={liveCall} reportVerification={setVerificationMessage} />);
   if (awaitingEmail) return renderPage(<VerifyEmail account={user} initialMessage={verificationMessage} signOut={logOut} />);
   if (!data) return renderPage(<div className="loading-screen"><Brand />{error ? <>
     <p role="alert">{t(error)}</p><Button onClick={() => refresh().catch((cause) => setError(cause.message))}>{t('Retry')}</Button>
     <Button variant="quiet" onClick={logOut}>{t('Sign out')}</Button>
-  </> : <p>{t('Loading your account…')}</p>}<LanguageSelect /></div>);
+  </> : <p>{t('Loading your account…')}</p>}<SettingsButton /></div>);
 
   const activeRole = data.role;
   const owner = activeRole === 'owner';
@@ -217,20 +221,25 @@ function App() {
           {activeRole === 'manager' && <Suspense fallback={null}><AnnouncementRocket key={user.uid} call={liveCall} status={data.announcements}
             open={() => setDialog({ type: 'announcements' })} close={closeDialog} showing={dialog?.type === 'announcements'} /></Suspense>}
           <HomeScreenButton />
-          <ThemeButton />
-          <LanguageSelect />
+          <SettingsButton key={user.uid} receiveOffers={data.receiveOffers} call={liveCall}
+            onPreference={owner ? undefined : (value) => {
+              loadVersion.current++;
+              setData((current) => current && { ...current, receiveOffers: value });
+            }} />
         </div>
       </header>
       <main id="main" className="main">
         {error && <p className="feedback error" role="alert">{t(error)}</p>}
         {owner && section === 'barberRequests' && <BarberRequests barbers={data.barbers} call={liveCall} refresh={refresh} notify={setNotice} />}
-        {section === 'ratings' && <ShopRatings call={liveCall} refresh={refresh} notify={setNotice} owner={owner} canBook={!owner && Boolean(data.name)} />}
+        {section === 'ratings' && <ShopRatings call={liveCall} refresh={refresh} notify={setNotice} owner={owner}
+          chairDetails={activeRole === 'manager'} canBook={activeRole === 'customer' && Boolean(data.name)} />}
         {owner && section === 'discounts' && <Discounts barbers={data.barbers} monthlyPrice={data.monthlyPriceHalalas}
           call={liveCall} notify={setNotice} refresh={refresh} />}
         {section === 'log' && <Suspense fallback={<p role="status">{t('Loading chair history…')}</p>}><ChairLog key={activeRole} call={liveCall} owner={owner} notify={setNotice} /></Suspense>}
         {owner && section === 'reports' && <Suspense fallback={<p role="status">{t('Loading reports…')}</p>}><CheckInReports
           call={liveCall} refresh={refresh} notify={setNotice} openCount={openReports} /></Suspense>}
         {owner && section === 'accounts' && <Suspense fallback={<p role="status">{t('Loading accounts…')}</p>}><AccountManager call={liveCall} notify={setNotice} /></Suspense>}
+        {owner && section === 'advertise' && <Suspense fallback={<p role="status">{t('Loading accounts…')}</p>}><Advertise call={liveCall} /></Suspense>}
         {(section === 'complaints' || section === 'announcements') && <Suspense fallback={<p role="status">{t('Loading messages…')}</p>}>
           {section === 'complaints' ? <Complaints key={activeRole} owner={owner} chairs={data.chairs} call={liveCall} notify={setNotice} /> :
             <Announcements call={liveCall} notify={setNotice} />}

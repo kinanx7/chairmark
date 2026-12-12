@@ -30,7 +30,7 @@ function ShopStars({ average, count }) {
   </div>;
 }
 
-export function ShopRatings({ call, refresh, notify, canBook, owner }) {
+export function ShopRatings({ call, refresh, notify, canBook, owner, chairDetails = false }) {
   const { t } = useI18n();
   const [input, setInput] = useState('');
   const [page, setPage] = useState(null);
@@ -46,17 +46,17 @@ export function ShopRatings({ call, refresh, notify, canBook, owner }) {
   useEffect(() => {
     let active = true;
     const timer = setTimeout(() => {
-      call('searchBarbershops', { query, visibility }).then((result) => {
+      call('searchBarbershops', { query, visibility, chairDetails }).then((result) => {
         if (active) { setPage({ ...result, query, visibility }); setError(''); }
       }).catch((cause) => { if (active) setError(ratingsError(cause)); });
     }, query ? 250 : 0);
     return () => { active = false; clearTimeout(timer); };
-  }, [call, query, version, visibility]);
+  }, [call, chairDetails, query, version, visibility]);
 
   async function loadMore() {
     setMore(true);
     try {
-      const result = await call('searchBarbershops', { query, visibility, offset: page.next });
+      const result = await call('searchBarbershops', { query, visibility, chairDetails, offset: page.next });
       setPage((current) => current === page ? { ...result, query, visibility, shops: [...page.shops, ...result.shops] } : current);
       setError('');
     } catch (cause) { setError(ratingsError(cause)); }
@@ -103,6 +103,14 @@ export function ShopRatings({ call, refresh, notify, canBook, owner }) {
         <div><h2><bdi>{shop.name}</bdi></h2>{shop.area && <p className="muted"><bdi>{shop.area}</bdi></p>}</div>
       </div>
       <ShopStars average={shop.average} count={shop.count} />
+      {shop.chairs?.length > 0 && <details className="rating-chairs">
+        <summary>{t('Chair managers and ratings')}</summary>
+        <ul>{shop.chairs.map((chair) => <li key={chair.id}>
+          <strong><bdi>{chair.name}</bdi></strong>
+          <span className="muted"><bdi>{chair.managerName || t('No manager assigned')}</bdi></span>
+          <ShopStars average={chair.average} count={chair.count} />
+        </li>)}</ul>
+      </details>}
       {canBook && <Button variant="secondary" onClick={() => setSelected(shop)}><CalendarDays size={17} aria-hidden="true" />{t('Choose barbershop')}</Button>}
       {owner && <div className="ratings-card-actions">
         <Button variant="secondary" disabled={saving} onClick={() => {

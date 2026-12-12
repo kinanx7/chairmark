@@ -3,6 +3,7 @@ import { Armchair, CalendarDays, Camera, Check, CirclePause, ClipboardList, Cloc
 import { callableMessage, formatDate, isUnavailableChairLink } from './model';
 import { Button, Feedback, Modal } from './ui';
 import { useI18n } from './i18n';
+import { OfferConsent } from './settings';
 import { ActivityStatus, ReservationDialog, Reservations } from './reservations';
 import { DiscountOffers, DiscountRate } from './discounts';
 import { CheckInRating } from './ratings';
@@ -10,18 +11,22 @@ import { CheckInRating } from './ratings';
 const ChairScanner = lazy(() => import('./scanner').then((module) => ({ default: module.ChairScanner })));
 const chairPaused = 'Check-ins are paused at this chair.';
 
-function ProfileForm({ chair, call, refresh }) {
+function ProfileForm({ chair, receiveOffers, call, refresh }) {
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   async function submit(event) {
     event.preventDefault();
-    const name = new FormData(event.currentTarget).get('name').trim();
+    const form = new FormData(event.currentTarget);
+    const name = form.get('name').trim();
     if (!name) { setError('Enter your name to finish signing up.'); return; }
     setBusy(true);
     setError('');
-    try { await call('saveProfile', { name }); await refresh(); }
+    try {
+      await call('saveProfile', { name, ...(receiveOffers == null && { receiveOffers: form.has('receiveOffers') }) });
+      await refresh();
+    }
     catch (cause) { setError(cause.message); }
     finally { setBusy(false); }
   }
@@ -32,6 +37,7 @@ function ProfileForm({ chair, call, refresh }) {
     <p className="muted">{t('Your account is verified. Enter the name your barber will see on check-in requests.')}</p>
     <form className="stack-form" onSubmit={submit}>
       <label>{t('Full name')}<input name="name" dir="auto" autoComplete="name" required maxLength={80} autoFocus /></label>
+      {receiveOffers == null && <OfferConsent />}
       <Feedback error>{error}</Feedback><Button type="submit" disabled={busy}>{t(busy ? 'Saving…' : 'Continue')}</Button>
     </form>
   </section>;
@@ -82,7 +88,7 @@ function CheckIn({ code, chair, chairError, data, call, refresh, notify, clearCh
     finally { setBusy(false); }
   }
 
-  const available = data.cards.find((card) => card.barberId === chair?.barberId)?.available ?? 0;
+  const available = data.savedChairs?.find((saved) => saved.chairId === chair?.chairId)?.availableCredits ?? 0;
   const target = chair?.threshold ?? data.threshold;
   const pendingVisit = chair && data.visits.find((visit) => visit.chairId === chair.chairId && visit.status === 'pending' && visit.kind === 'visit');
   const checkIn = sent ?? pendingVisit;
@@ -143,15 +149,13 @@ function SavedChairs({ chairs, error, book, showProgress }) {
   </section>;
 }
 
-function LoyaltyCards({ chairs, cards, showProgress }) {
+function LoyaltyCards({ chairs, showProgress }) {
   const { t, number } = useI18n();
-  const balances = new Map(cards.map((card) => [card.barberId, card.available]));
-  const savedBarbers = new Set(chairs.map((chair) => chair.barberId));
   return <section className="customer-balances" aria-labelledby="balance-title">
     <h2 id="balance-title">{t('My loyalty cards')}</h2>
-    {chairs.length || cards.length ? <div className="balance-grid">
+    {chairs.length ? <div className="balance-grid">
       {chairs.map((chair) => {
-        const available = balances.get(chair.barberId) ?? 0;
+        const available = chair.availableCredits ?? 0;
         return <button type="button" className="panel balance-card balance-card-button" key={chair.chairId}
           aria-haspopup="dialog" onClick={() => showProgress(chair.chairId)}>
           <span className="metric-icon"><Scissors size={22} aria-hidden="true" /></span>
@@ -161,11 +165,6 @@ function LoyaltyCards({ chairs, cards, showProgress }) {
           <span className="progress-action">{t('View progress')}</span>
         </button>;
       })}
-      {cards.filter((card) => !savedBarbers.has(card.barberId)).map((card) => <article className="panel balance-card" key={card.barberId}>
-        <span className="metric-icon"><Scissors size={22} aria-hidden="true" /></span><h3><bdi>{card.barberName}</bdi></h3>
-        <p><strong>{number(card.available)}</strong> {t('confirmed visit credits')}</p>
-        <small>{t(card.unavailable ? 'This barber is no longer available.' : 'No saved chairs are available at this barber.')}</small>
-      </article>)}
     </div> : <div className="panel empty-state">{t('Scan a chair QR code to start tracking progress.')}</div>}
   </section>;
 }
@@ -233,7 +232,7 @@ export function Customer({ data, code, clearChairLink, call, refresh, notify }) 
   const [saveError, setSaveError] = useState('');
   const savedChairs = data.savedChairs ?? [];
   const progressChair = savedChairs.find((saved) => saved.chairId === progressId);
-  const progressCredits = data.cards.find((card) => card.barberId === progressChair?.barberId)?.available ?? 0;
+  const progressCredits = progressChair?.availableCredits ?? 0;
   const scannedChairId = chair?.chairId;
   const scanIsSaved = savedChairs.some((saved) => saved.chairId === scannedChairId);
 
@@ -274,7 +273,7 @@ export function Customer({ data, code, clearChairLink, call, refresh, notify }) 
     return () => { active = false; };
   }, [call, clearChairLink, code, refresh, scannedChairId, scanIsSaved]);
 
-  if (!data.name) return <><div className="page-heading"><div><h1>{t('Welcome to ChairMarks')}</h1><p>{t('Your visits and free haircuts in one place.')}</p></div></div><ProfileForm chair={chair} call={call} refresh={refresh} /></>;
+  if (!data.name) return <><div className="page-heading"><div><h1>{t('Welcome to ChairMarks')}</h1><p>{t('Your visits and free haircuts in one place.')}</p></div></div><ProfileForm chair={chair} receiveOffers={data.receiveOffers} call={call} refresh={refresh} /></>;
 
   return <>
     <div className="page-heading"><div><h1>{t('My visits')}</h1><p>{t('Hi, {name}. See your progress toward a free haircut.', { name: data.name.split(' ')[0] })}</p></div>
@@ -291,7 +290,7 @@ export function Customer({ data, code, clearChairLink, call, refresh, notify }) 
     {scanning && <Suspense fallback={<p role="status">{t('Opening camera…')}</p>}><ChairScanner close={() => setScanning(false)} /></Suspense>}
     {booking && <ReservationDialog chair={booking.chair} close={() => setBooking(null)} call={call} refresh={refresh} notify={notify} />}
     <SavedChairs chairs={savedChairs} error={scanIsSaved ? '' : saveError} book={(chair) => setBooking({ chair })} showProgress={setProgressId} />
-    <LoyaltyCards chairs={savedChairs} cards={data.cards} showProgress={setProgressId} />
+    <LoyaltyCards chairs={savedChairs} showProgress={setProgressId} />
     {progressChair && <Modal title={<><bdi>{progressChair.barberName}</bdi> · <bdi>{progressChair.chairName}</bdi></>}
       close={() => setProgressId(null)} className="chair-progress-dialog">
       {progressChair.threshold == null ? <p className="muted">{t('Reward progress is unavailable.')}</p> : <>
@@ -380,7 +379,10 @@ export function Manager({ data, call, refresh, notify, showQr, showDiscounts }) 
     </section>}
     {!chair ? <p className="panel empty-state">{t('No chairs are assigned to this account.')}</p> : <>
       <div className="panel checkin-panel manager-chair"><span className="metric-icon"><Armchair size={24} /></span>
-        <div className="checkin-copy"><h2><bdi>{chair.barberName}</bdi></h2><p className="muted"><bdi>{chair.name}</bdi></p>
+        <div className="checkin-copy"><h2><bdi>{chair.barberName}</bdi></h2>
+          <div className="chair-served"><span className="muted"><bdi>{chair.name}</bdi></span>
+            <span className="status-pill">{t(chair.customersServed === 1 ? '{count} customer served' : '{count} customers served',
+              { count: number(chair.customersServed ?? 0) })}</span></div>
           <DiscountRate monthlyPrice={data.monthlyPriceHalalas} percent={chair.subscriptionDiscount?.percent} />
         </div>
         {chair.suspended && <span className="status-pill red"><i />{t('Suspended')}</span>}

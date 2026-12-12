@@ -1,5 +1,4 @@
 import React, { createContext, useContext, useEffect, useLayoutEffect, useState } from 'react';
-import { Moon, Sun } from 'lucide-react';
 import { useI18n } from './i18n';
 
 const Theme = createContext(null);
@@ -42,12 +41,10 @@ export function ThemeProvider({ children }) {
   return <Theme.Provider value={{ dark, toggle }}>{children}</Theme.Provider>;
 }
 
-export function ThemeButton() {
+export function ThemeSetting() {
   const { t } = useI18n();
   const { dark, toggle } = useContext(Theme);
-  const label = t(dark ? 'Switch to light mode' : 'Switch to dark mode');
-  const Icon = dark ? Sun : Moon;
-  return <button type="button" className="icon-button theme-toggle" onClick={toggle} aria-label={label} title={label}>
-    <Icon size={17} aria-hidden="true" />
-  </button>;
+  return <label className="setting-row"><strong>{t('Dark mode')}</strong>
+    <input type="checkbox" role="switch" checked={dark} onChange={toggle} />
+  </label>;
 }

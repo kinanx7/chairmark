@@ -5,7 +5,7 @@
     "accountDeletions": { ".indexOn": ["expiresAt"] },
     "complaints": { ".indexOn": ["createdAt", "managerTimeline"] },
     "barberRequests": { ".indexOn": ["pendingAt"] },
-    "checkInReports": { ".indexOn": ["updatedAt", "reviewedAt"] },
+    "checkInStreakReports": { ".indexOn": ["updatedAt", "reviewedAt"] },
     "discounts": { ".indexOn": ["active"] },
     "shops": {
       "$barberId": {

@@ -54,7 +54,8 @@ export function BarberTermsConsent() {
 }
 
 export function barberApplicationFields(form) {
-  return Object.fromEntries(['name', 'shopName', 'shopId', 'area', 'chairName', 'termsVersion'].map((key) => [key, form.get(key)?.trim() ?? '']));
+  return { ...Object.fromEntries(['name', 'shopName', 'shopId', 'area', 'chairName', 'termsVersion'].map((key) => [key, form.get(key)?.trim() ?? ''])),
+    receiveOffers: form.has('receiveOffers') };
 }
 
 function ApplicationDetails({ application, showContact = false }) {

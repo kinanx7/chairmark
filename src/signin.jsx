@@ -9,8 +9,8 @@ import { BarberApplicationFields, BarberTermsConsent, barberApplicationFields } 
 import { clearBarberDraft, rememberBarberDraft, submitBarberDraft } from './barber-draft';
 import { HomeScreenButton } from './home-screen';
 import { isUnavailableChairLink, normalizeDigits, normalizePhone } from './model';
-import { LanguageSelect, useI18n } from './i18n';
-import { ThemeButton } from './theme';
+import { useI18n } from './i18n';
+import { OfferConsent, rememberOfferChoice, SettingsButton, submitOfferChoice } from './settings';
 import { Brand, Button, Feedback, PhoneInput } from './ui';
 
 const passwordRequirements = 'Use at least 8 characters and one uppercase letter.';
@@ -49,7 +49,7 @@ function continueUrl() {
 function AuthLayout({ children, barber = false }) {
   return <main className="auth-layout">
     <section className={`auth-panel${barber ? ' barber-auth-panel' : ''}`}>
-      <div className="auth-top"><Brand /><div className="top-actions"><HomeScreenButton /><ThemeButton /><LanguageSelect /></div></div>
+      <div className="auth-top"><Brand /><div className="top-actions"><HomeScreenButton /><SettingsButton /></div></div>
       <div className="auth-box">{children}</div>
     </section>
     <div className="auth-photo" aria-hidden="true" />
@@ -135,6 +135,10 @@ export function AuthPage({ scanCode, clearChairLink, call, reportVerification })
     const application = barberSignup ? { ...barberApplicationFields(form), contact: address } : null;
     if (application) rememberBarberDraft(application);
     const credential = await createUserWithEmailAndPassword(auth, address, password);
+    if (!application) {
+      rememberOfferChoice(address, form.has('receiveOffers'));
+      await submitOfferChoice(credential.user, call).catch(() => {});
+    }
     if (application) {
       try {
         await call('saveBarberApplication', application);
@@ -237,6 +241,7 @@ export function AuthPage({ scanCode, clearChairLink, call, reportVerification })
       </> : confirmation ? <label>{t('Verification code')}<input name="code" dir="ltr" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9٠-٩۰-۹০-৯०-९]{6}" maxLength={6} placeholder="123456" required autoFocus /></label> :
         <label>{t('Mobile number')}<PhoneInput value={phone} onChange={(event) => setPhone(event.target.value)} required /></label>}
       {!emailMode && !confirmation && <small className="muted">{t('Google receives your phone number to send the code and help prevent abuse.')}</small>}
+      {(signingUp || (barberSignup && !confirmation)) && <OfferConsent />}
       {barberSignup && !confirmation && <BarberTermsConsent />}
       <Feedback error>{error}</Feedback><Feedback>{notice}</Feedback>
       <Button type="submit" disabled={busy}>{t(busy ? 'Please wait…' : button)}</Button>

@@ -68,7 +68,10 @@ function ChairRow({ shop, chair, now, monthlyPrice, open, call, refresh, notify 
   return <div className="chair-row" role="group" aria-label={chair.name}>
     <div className="chair-row-info">
       <span className="chair-icon"><Armchair size={19} /></span>
-      <div className="chair-details"><strong><bdi>{chair.name}</bdi></strong><small>{chair.managerName ? <><bdi>{chair.managerName}</bdi> · <bdi dir="ltr">{chair.managerEmail || chair.managerPhone}</bdi></> : t('No manager assigned')}</small></div>
+      <div className="chair-details"><div className="chair-served"><strong><bdi>{chair.name}</bdi></strong>
+        {chair.customersServed != null && <span className="status-pill">{t(chair.customersServed === 1 ? '{count} customer served' : '{count} customers served',
+          { count: number(chair.customersServed) })}</span>}</div>
+        <small>{chair.managerName ? <><bdi>{chair.managerName}</bdi> · <bdi dir="ltr">{chair.managerEmail || chair.managerPhone}</bdi></> : t('No manager assigned')}</small></div>
       {suspended && <span className="status-pill red"><i />{t('Suspended')}</span>}
       {onTrial && <span className="status-pill green"><i />{t('Free trial active')}</span>}
       <span className="chair-reward"><Gift size={15} />{t(chair.visitsPerReward === 1 ? '{count} visit per reward' : '{count} visits per reward', {
