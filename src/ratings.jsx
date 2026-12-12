@@ -77,7 +77,7 @@ export function ShopRatings({ call, refresh, notify, canBook, owner }) {
   const visible = page?.query === query && page.visibility === visibility ? page : null;
   return <>
     <div className="page-heading"><div><h1>{t('Barbershop ratings')}</h1>
-      <p>{t(canBook ? 'Find a shop, compare customer ratings, and request a reservation.' : 'Browse ratings from customers who scanned a ChairMarks QR code.')}</p>
+      <p>{t(canBook ? 'Find a shop, compare customer ratings, and request a reservation.' : 'Browse ratings from customers who checked in with a ChairMarks QR code.')}</p>
     </div></div>
     <div className="ratings-controls">
       <label className="search rating-search"><Search aria-hidden="true" size={18} />
@@ -143,7 +143,7 @@ function ratingDeviceId() {
   return navigator.locks?.request(key, readOrCreate) ?? readOrCreate();
 }
 
-function RateShop({ code, prompt, call, close, notify }) {
+function RateChair({ code, visitId, prompt, call, close, notify }) {
   const { t, number } = useI18n();
   const [score, setScore] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -155,7 +155,7 @@ function RateShop({ code, prompt, call, close, notify }) {
     setBusy(true);
     setError('');
     try {
-      const { rated } = await call('rateBarbershop', { code, deviceId: prompt.deviceId, score });
+      const { rated } = await call('rateBarbershop', { code, visitId, deviceId: prompt.deviceId, score });
       close();
       notify(rated ? 'Thanks for your rating.' : 'This barbershop has already been rated.');
     } catch (cause) {
@@ -163,10 +163,10 @@ function RateShop({ code, prompt, call, close, notify }) {
     } finally { setBusy(false); }
   }
 
-  return <Modal title={t('Rate your barbershop')} close={() => { if (!busy) close(); }} className="rating-dialog">
+  return <Modal title={t('Rate this chair')} close={() => { if (!busy) close(); }} className="rating-dialog">
     <div className="rating-invite">
       <span className="metric-icon"><Star size={25} aria-hidden="true" /></span>
-      <strong><bdi>{prompt.barberName}</bdi></strong>
+      <strong><bdi>{prompt.barberName}</bdi> · <bdi>{prompt.chairName}</bdi></strong>
       <p className="muted">{t('How was your experience at this barbershop?')}</p>
     </div>
     <form className="stack-form" onSubmit={save}>
@@ -186,21 +186,24 @@ function RateShop({ code, prompt, call, close, notify }) {
   </Modal>;
 }
 
-export function ScannedChairRating({ code, call, notify }) {
+export function CheckInRating({ code, visitId, call, notify }) {
+  const { t } = useI18n();
   const [prompt, setPrompt] = useState(null);
   const [blocked, setBlocked] = useState(true);
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let active = true;
     async function prepare() {
       const deviceId = await ratingDeviceId();
       if (!active || !deviceId) return;
-      const result = await call('getScannedChairRating', { code, deviceId });
-      if (active && result.eligible) setPrompt({ barberName: result.barberName, deviceId });
+      const result = await call('getScannedChairRating', { code, visitId, deviceId });
+      if (active && result.eligible) setPrompt({ barberName: result.barberName, chairName: result.chairName, deviceId });
     }
-    prepare().catch(() => {});
+    prepare().catch((cause) => { if (active) setError(ratingsError(cause)); });
     return () => { active = false; };
-  }, [call, code]);
+  }, [attempt, call, code, visitId]);
 
   useEffect(() => {
     if (!prompt) return undefined;
@@ -211,6 +214,10 @@ export function ScannedChairRating({ code, call, notify }) {
     return () => observer.disconnect();
   }, [prompt]);
 
+  if (error) return <div className="checkin-rating-error">
+    <Feedback error>{error}</Feedback>
+    <Button variant="secondary" onClick={() => { setError(''); setAttempt((current) => current + 1); }}>{t('Retry rating')}</Button>
+  </div>;
   if (!prompt || blocked) return null;
-  return <RateShop code={code} prompt={prompt} call={call} close={() => setPrompt(null)} notify={notify} />;
+  return <RateChair code={code} visitId={visitId} prompt={prompt} call={call} close={() => setPrompt(null)} notify={notify} />;
 }

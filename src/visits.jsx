@@ -5,7 +5,7 @@ import { Button, Feedback, Modal } from './ui';
 import { useI18n } from './i18n';
 import { ActivityStatus, ReservationDialog, Reservations } from './reservations';
 import { DiscountOffers, DiscountRate } from './discounts';
-import { ScannedChairRating } from './ratings';
+import { CheckInRating } from './ratings';
 
 const ChairScanner = lazy(() => import('./scanner').then((module) => ({ default: module.ChairScanner })));
 const chairPaused = 'Check-ins are paused at this chair.';
@@ -55,7 +55,7 @@ function CheckIn({ code, chair, chairError, data, call, refresh, notify, clearCh
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [booking, setBooking] = useState(false);
-  const [sentId, setSentId] = useState(null);
+  const [sent, setSent] = useState(null);
   const requestId = useRef(null);
 
   useEffect(() => { setError(''); }, [chair?.suspended]);
@@ -66,7 +66,7 @@ function CheckIn({ code, chair, chairError, data, call, refresh, notify, clearCh
     try {
       if (requestId.current?.kind !== kind) requestId.current = { kind, id: crypto.randomUUID() };
       const result = await call('requestVisit', { code, kind, requestId: requestId.current.id });
-      setSentId(result.id);
+      setSent({ id: result.id, kind });
       notify(kind === 'visit' ? 'Visit request sent.' : 'Free haircut request sent.');
       await refresh();
     } catch (cause) {
@@ -84,7 +84,9 @@ function CheckIn({ code, chair, chairError, data, call, refresh, notify, clearCh
 
   const available = data.cards.find((card) => card.barberId === chair?.barberId)?.available ?? 0;
   const target = chair?.threshold ?? data.threshold;
-  const status = data.visits.find((visit) => visit.id === sentId)?.status;
+  const pendingVisit = chair && data.visits.find((visit) => visit.chairId === chair.chairId && visit.status === 'pending' && visit.kind === 'visit');
+  const checkIn = sent ?? pendingVisit;
+  const status = data.visits.find((visit) => visit.id === checkIn?.id)?.status;
 
   return <section className="panel checkin-panel">
     <span className="metric-icon"><QrCode size={24} /></span>
@@ -92,7 +94,7 @@ function CheckIn({ code, chair, chairError, data, call, refresh, notify, clearCh
       <h2>{chair ? <><bdi>{chair.barberName}</bdi> · <bdi>{chair.chairName}</bdi></> : t('Chair check-in')}</h2>
       {chair && !chair.suspended && <p className="muted">{t(chair.available ? 'Ask your chair manager to confirm this visit.' : 'This chair is waiting for a manager assignment.')}</p>}
       {!chair && !chairError && <p className="muted">{t('Finding this chair…')}</p>}
-      {sentId && <Feedback>{status === 'approved' ? 'Your request was confirmed.' : status === 'declined' ?
+      {checkIn && <Feedback>{status === 'approved' ? 'Your request was confirmed.' : status === 'declined' ?
         'The chair manager declined this request.' : 'Sent to the chair manager. Check your activity below for the result.'}</Feedback>}
       <Feedback error>{chair?.suspended ? chairPaused : chairError || error}</Feedback>
     </div>
@@ -100,11 +102,12 @@ function CheckIn({ code, chair, chairError, data, call, refresh, notify, clearCh
       <Button className="reserve-action" onClick={() => setBooking(true)}><CalendarDays size={18} />{t('Reserve a time')}</Button>
       <RewardProgress available={available} target={target} />
       <div className="checkin-actions">
-        {!sentId && <Button onClick={() => request('visit')} disabled={busy}><Check size={17} />{t('Check in')}</Button>}
-        {!sentId && available >= target && <Button variant="reward" onClick={() => request('reward')} disabled={busy}><Gift size={17} />{t('Use free haircut')}</Button>}
+        {!checkIn && <Button onClick={() => request('visit')} disabled={busy}><Check size={17} />{t('Check in')}</Button>}
+        {!checkIn && available >= target && <Button variant="reward" onClick={() => request('reward')} disabled={busy}><Gift size={17} />{t('Use free haircut')}</Button>}
       </div>
     </>}
     {booking && chair?.available && <ReservationDialog code={code} chair={chair} close={() => setBooking(false)} call={call} refresh={refresh} notify={notify} />}
+    {checkIn?.kind === 'visit' && <CheckInRating key={checkIn.id} code={code} visitId={checkIn.id} call={call} notify={notify} />}
   </section>;
 }
 
@@ -274,7 +277,6 @@ export function Customer({ data, code, clearChairLink, call, refresh, notify }) 
   if (!data.name) return <><div className="page-heading"><div><h1>{t('Welcome to ChairMarks')}</h1><p>{t('Your visits and free haircuts in one place.')}</p></div></div><ProfileForm chair={chair} call={call} refresh={refresh} /></>;
 
   return <>
-    {code && <ScannedChairRating key={`scan-rating:${code}`} code={code} call={call} notify={notify} />}
     <div className="page-heading"><div><h1>{t('My visits')}</h1><p>{t('Hi, {name}. See your progress toward a free haircut.', { name: data.name.split(' ')[0] })}</p></div>
       {code && <Button variant="secondary" onClick={() => setScanning(true)}><Camera size={17} />{t('Scan QR code')}</Button>}
     </div>
@@ -360,7 +362,7 @@ export function Manager({ data, call, refresh, notify, showQr, showDiscounts }) 
       await call('reviewVisit', { barberId: chair.barberId, visitId: visit.id, status });
       notify(status === 'declined' ? 'Request declined.' : visit.kind === 'reward' ? 'Free haircut confirmed.' : 'Visit confirmed. One credit added.');
       await refresh();
-    } catch (cause) { setError(cause.message); }
+    } catch (cause) { setError(callableMessage(cause)); }
     finally { setBusy(''); }
   }
 

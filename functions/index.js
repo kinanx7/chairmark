@@ -175,7 +175,9 @@ async function listActivity(barberId, collection, index, prefix, limit, newest) 
 }
 
 async function ownerDashboard() {
-  const [directory, defaults, monthlyPriceHalalas] = await Promise.all([read('directory'), rewardDefaults(), monthlyPrice()]);
+  const [directory, defaults, monthlyPriceHalalas, openReports] = await Promise.all([
+    read('directory'), rewardDefaults(), monthlyPrice(), ref('checkInReports').orderByChild('reviewedAt').equalTo(null).limitToFirst(100).get(),
+  ]);
   const results = await Promise.all(Object.entries(directory ?? {}).map(async ([id, shop]) => {
     const deletedAt = await read(`${shopPath(id)}/deletedAt`);
     if (deletedAt) return null;
@@ -189,6 +191,7 @@ async function ownerDashboard() {
   const approved = barbers.reduce((sum, shop) => sum + (shop.counts?.approved ?? 0), 0);
   const pending = barbers.reduce((sum, shop) => sum + (shop.counts?.pending ?? 0), 0);
   return { role: 'owner', name: 'Kinan', threshold: defaults.forNewChairs, approved, pending, monthlyPriceHalalas,
+    openCheckInReports: openReports.numChildren(),
     barbers: barbers.map(({ counts, ...shop }) => shop) };
 }
 
@@ -831,15 +834,16 @@ export const reviewVisit = callable(async (request) => {
   const status = request.data?.status;
   if (!['approved', 'declined'].includes(status)) throw new HttpsError('invalid-argument', 'Choose to confirm or decline the request.');
 
-  const reviewedAt = Date.now();
-  return transactShop(barberId, (state) => {
+  function review(state, database) {
     requireActiveShop(state);
     const visit = requiredRecord(state.visits?.[visitId], 'This request could not be found.');
-    if (managerKey(requireActiveChair(state.chairs?.[visit.chairId])) !== identity) throw new HttpsError('permission-denied', 'This request belongs to another chair.');
+    const chair = requireActiveChair(state.chairs?.[visit.chairId]);
+    if (managerKey(chair) !== identity) throw new HttpsError('permission-denied', 'This request belongs to another chair.');
     if (visit.customerId === auth.uid && status === 'approved') throw new HttpsError('permission-denied', 'A manager cannot confirm their own visit.');
     if (visit.status === status) return { status };
     if (visit.status !== 'pending') throw new HttpsError('failed-precondition', 'This request has already been reviewed.');
 
+    const reviewedAt = Date.now();
     if (status === 'approved') {
       const cards = state.cards ??= {};
       const card = cards[visit.customerId] ??= { available: 0, total: 0 };
@@ -847,6 +851,7 @@ export const reviewVisit = callable(async (request) => {
         if (card.available < visit.cost) throw new HttpsError('failed-precondition', 'This customer has already used these credits. Decline the request to clear it.');
         card.available -= visit.cost;
       } else {
+        recordCheckInApproval(database, state, barberId, visit, auth.uid, chair.managerName ?? '', reviewedAt);
         card.available += 1;
         card.total += 1;
         const counts = state.counts ??= {};
@@ -855,6 +860,83 @@ export const reviewVisit = callable(async (request) => {
     }
     finishVisit(state, visitId, visit, status, reviewedAt);
     return { status };
+  }
+  if (status === 'declined') return transactShop(barberId, (state) => review(state));
+  return transactRecord(ref(), (database) =>
+    review(requiredRecord(database.shops?.[barberId], 'This barber could not be found.'), database));
+});
+
+const approvalDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit' });
+const reportEvidenceLimit = 8;
+
+function checkInEvidence(visit, reviewedAt, managerId, managerName) {
+  return { confirmedAt: reviewedAt, chairName: visit.chairName ?? '',
+    ...(Number.isFinite(visit.createdAt) && { requestedAt: visit.createdAt }),
+    ...(managerId && { managerId, managerName }) };
+}
+
+function recordCheckInApproval(database, shop, barberId, visit, managerId, managerName, reviewedAt) {
+  const customerId = visit.customerId;
+  const day = approvalDate.format(reviewedAt);
+  const approvals = shop.checkInApprovals ??= {};
+  let history = approvals[customerId];
+  if (!history) {
+    const earlier = Object.values(shop.visits ?? {}).filter((entry) => entry.customerId === customerId && entry.status === 'approved' &&
+      entry.kind !== 'reward' && Number.isFinite(entry.reviewedAt)).sort((a, b) => b.reviewedAt - a.reviewedAt);
+    history = {
+      count: earlier.length, day: earlier.length ? approvalDate.format(earlier[0].reviewedAt) : '',
+      recent: earlier.slice(0, reportEvidenceLimit - 1).map((entry) => checkInEvidence(entry, entry.reviewedAt)),
+    };
+  }
+  const managerDays = database.managerCheckIns ??= {};
+  const previous = managerDays[managerId];
+  if (history.day === day || (previous?.day === day && previous.customers?.[customerId])) {
+    throw new HttpsError('failed-precondition', 'This customer already has an accepted check-in today. You can accept another on the next Saudi calendar day.');
+  }
+  const managerDay = previous?.day === day ? previous : { day };
+  (managerDay.customers ??= {})[customerId] = true;
+  managerDays[managerId] = managerDay;
+  const recent = [checkInEvidence(visit, reviewedAt, managerId, managerName), ...(history.recent ?? [])].slice(0, reportEvidenceLimit);
+  const count = history.count + 1;
+  approvals[customerId] = { count, day, recent };
+  if (count < 3) return;
+
+  const reportId = createHash('sha256').update(`${barberId}:${customerId}`).digest('hex');
+  const reports = database.checkInReports ??= {};
+  const existing = reports[reportId];
+  reports[reportId] = {
+    barberId, barberName: visit.barberName ?? '', customerId, customerName: visit.customerName ?? '', count, recent,
+    createdAt: existing?.createdAt ?? reviewedAt, updatedAt: reviewedAt,
+    ...(existing?.reviewedAt && { reviewedAt: existing.reviewedAt }),
+  };
+}
+
+export const listCheckInReports = callable(async (request) => {
+  requiredOwner(request);
+  const before = request.data?.before;
+  if (before != null && (!Number.isSafeInteger(before.time) || before.time < 1)) {
+    throw new HttpsError('invalid-argument', 'This link or request is invalid.');
+  }
+  const reports = ref('checkInReports').orderByChild('updatedAt');
+  const range = before ? reports.endBefore(before.time, id(before.id)) : reports;
+  const snapshot = await range.limitToLast(21).get();
+  const items = [];
+  snapshot.forEach((item) => {
+    const { customerId, recent, ...report } = item.val();
+    items.push({ id: item.key, ...report, recent: (recent ?? []).map(({ managerId, ...entry }) => entry) });
+  });
+  const entries = items.reverse().slice(0, 20);
+  const last = entries.at(-1);
+  return { entries, before: items.length > entries.length ? { time: last.updatedAt, id: last.id } : null };
+});
+
+export const reviewCheckInReport = callable(async (request) => {
+  requiredOwner(request);
+  const reportId = id(request.data?.reportId);
+  const now = Date.now();
+  return transactRecord(ref(`checkInReports/${reportId}`), (report) => {
+    report.reviewedAt ??= now;
+    return { reviewedAt: report.reviewedAt };
   });
 });
 
@@ -865,17 +947,26 @@ function ratingDeviceKey(barberId, deviceId) {
   return createHash('sha256').update(`${barberId}:${deviceId}`).digest('hex');
 }
 
+function requireRatingCheckIn(visit, uid, chairId) {
+  if (visit?.customerId !== uid || visit.kind !== 'visit' || visit.chairId !== chairId) {
+    throw new HttpsError('failed-precondition', 'Submit a check-in at this chair before rating.');
+  }
+}
+
 export const getScannedChairRating = callable(async (request) => {
   const uid = await requireCustomer(request);
   const { barberId, chairId } = await resolveChair(request.data?.code);
+  const visitId = id(request.data?.visitId, 220);
   const deviceKey = ratingDeviceKey(barberId, request.data?.deviceId);
-  const [chair, listing, rating, deviceUsed] = await Promise.all([
+  const [chair, listing, rating, deviceUsed, visit] = await Promise.all([
     readActiveChair(barberId, chairId), read(`directory/${barberId}`), read(`${shopPath(barberId)}/ratings/${uid}`),
     read(`${shopPath(barberId)}/ratingDevices/${deviceKey}`),
+    read(`${shopPath(barberId)}/visits/${visitId}`),
   ]);
   requireActiveChair(chair);
+  requireRatingCheckIn(visit, uid, chairId);
   const barberName = requiredRecord(listing, 'This barber could not be found.').name;
-  return { barberName, eligible: !rating?.score && !deviceUsed };
+  return { barberName, chairName: chair.name, eligible: !rating?.score && !deviceUsed };
 });
 
 export const rateBarbershop = callable(async (request) => {
@@ -885,6 +976,7 @@ export const rateBarbershop = callable(async (request) => {
     throw new HttpsError('invalid-argument', 'Choose a rating from 1 to 5 stars.');
   }
   const code = id(request.data?.code);
+  const visitId = id(request.data?.visitId, 220);
   const { barberId } = await resolveChair(code);
   const deviceKey = ratingDeviceKey(barberId, request.data?.deviceId);
   const ratedAt = Date.now();
@@ -899,13 +991,14 @@ export const rateBarbershop = callable(async (request) => {
     }
     requireActiveShop(shop);
     requireActiveChair(shop.chairs?.[pointer.chairId]);
+    requireRatingCheckIn(shop.visits?.[visitId], uid, pointer.chairId);
     const ratings = shop.ratings ??= {};
     const devices = shop.ratingDevices ??= {};
     if (ratings[uid]?.score || devices[deviceKey]) return { rated: false };
     const summary = shop.ratingSummary ??= { total: 0, count: 0 };
     summary.total += score;
     summary.count++;
-    ratings[uid] = { score, ratedAt };
+    ratings[uid] = { score, ratedAt, chairId: pointer.chairId };
     devices[deviceKey] = true;
     return { rated: true };
   });
@@ -1626,6 +1719,18 @@ function detachAccountRoles(database, user) {
 function eraseCustomerData(database, uid, now) {
   if (database.profiles) delete database.profiles[uid];
   if (database.barberRequests) delete database.barberRequests[uid];
+  if (database.managerCheckIns) delete database.managerCheckIns[uid];
+  for (const managerDay of Object.values(database.managerCheckIns ?? {})) {
+    if (managerDay.customers) delete managerDay.customers[uid];
+  }
+  for (const [key, report] of Object.entries(database.checkInReports ?? {})) {
+    if (report.customerId === uid) delete database.checkInReports[key];
+    else for (const entry of report.recent ?? []) {
+      if (entry.managerId !== uid) continue;
+      delete entry.managerId;
+      delete entry.managerName;
+    }
+  }
   for (const complaint of Object.values(database.complaints ?? {})) {
     if (complaint.managerId !== uid) continue;
     delete complaint.managerId;
@@ -1634,6 +1739,14 @@ function eraseCustomerData(database, uid, now) {
   }
   for (const shop of Object.values(database.shops ?? {})) {
     if (shop.cards) delete shop.cards[uid];
+    if (shop.checkInApprovals) delete shop.checkInApprovals[uid];
+    for (const history of Object.values(shop.checkInApprovals ?? {})) {
+      for (const entry of history.recent ?? []) {
+        if (entry.managerId !== uid) continue;
+        delete entry.managerId;
+        delete entry.managerName;
+      }
+    }
     if (shop.ratingPrompts) delete shop.ratingPrompts[uid];
     const score = shop.ratings?.[uid]?.score;
     if (score && shop.ratingSummary) {

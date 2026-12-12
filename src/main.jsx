@@ -1,7 +1,7 @@
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { onIdTokenChanged, signOut } from 'firebase/auth';
-import { BadgePercent, CalendarDays, ClipboardList, Gift, LayoutGrid, LogOut, MessageSquare, Rocket, Scissors, Star, Store, UserRoundPlus, Users } from 'lucide-react';
+import { BadgePercent, CalendarDays, ClipboardList, Flag, Gift, LayoutGrid, LogOut, MessageSquare, Rocket, Scissors, Star, Store, UserRoundPlus, Users } from 'lucide-react';
 import '@fontsource-variable/dm-sans';
 import '@fontsource-variable/manrope';
 import '@fontsource-variable/noto-sans-arabic';
@@ -26,6 +26,7 @@ const ChairLog = lazy(() => import('./log').then((module) => ({ default: module.
 const AccountManager = lazy(() => import('./accounts').then((module) => ({ default: module.AccountManager })));
 const Complaints = lazy(() => import('./communications').then((module) => ({ default: module.Complaints })));
 const Announcements = lazy(() => import('./communications').then((module) => ({ default: module.Announcements })));
+const CheckInReports = lazy(() => import('./check-in-reports').then((module) => ({ default: module.CheckInReports })));
 const AnnouncementRocket = lazy(() => import('./communications').then((module) => ({ default: module.AnnouncementRocket })));
 const navigation = {
   overview: { label: 'Overview', icon: LayoutGrid },
@@ -35,6 +36,7 @@ const navigation = {
   discounts: { label: 'Discounts', icon: BadgePercent },
   loyalty: { label: 'Loyalty settings', icon: Gift },
   log: { label: 'Log', icon: ClipboardList },
+  reports: { label: 'Reports', icon: Flag },
   accounts: { label: 'Account manager', icon: Users },
   complaints: { label: 'Complaints', icon: MessageSquare },
   announcements: { label: 'Announcements and updates', icon: Rocket },
@@ -60,7 +62,7 @@ function AccountDetails({ account, name, data, close }) {
 }
 
 function App() {
-  const { t, locale } = useI18n();
+  const { t, locale, number } = useI18n();
   const [scanCode, setScanCode] = useState(() => new URLSearchParams(location.search).get('chair'));
   const [user, setUser] = useState(undefined);
   const [verificationMessage, setVerificationMessage] = useState(null);
@@ -168,6 +170,8 @@ function App() {
   const activeRole = data.role;
   const owner = activeRole === 'owner';
   const menu = owner ? navigation : activeRole === 'manager' ? managerNavigation : activeRole === 'applicant' ? pendingManagerNavigation : customerNavigation;
+  const openReports = data.openCheckInReports ?? 0;
+  const reportBadge = openReports >= 100 ? `${number(99)}+` : number(openReports);
   const section = Object.hasOwn(menu, screen) ? screen : 'overview';
   const breadcrumb = menu[section].label;
   const accountName = owner ? 'Kinan Rahal' : data.name || t(roles[activeRole]);
@@ -186,12 +190,14 @@ function App() {
         {owner && <label className="chair-select mobile-workspace-selector">
           <span className="sr-only">{t('Workspace')}</span>
           <select value={section} onChange={(event) => navigate(event.target.value)}>
-            {Object.entries(menu).map(([key, item]) => <option key={key} value={key}>{t(item.label)}</option>)}
+            {Object.entries(menu).map(([key, item]) => <option key={key} value={key}>{t(item.label)}{key === 'reports' && openReports > 0 ? ` (${reportBadge})` : ''}</option>)}
           </select>
         </label>}
         <nav aria-label={t('Workspace')}>
           {Object.entries(menu).map(([key, item]) => <button key={key} type="button" className={`nav-item ${section === key ? 'selected' : ''}`}
-            aria-current={section === key ? 'page' : undefined} onClick={() => navigate(key)}><item.icon size={19} />{t(item.label)}</button>)}
+            aria-current={section === key ? 'page' : undefined} onClick={() => navigate(key)}><item.icon size={19} />{t(item.label)}
+            {key === 'reports' && openReports > 0 && <span className="nav-count">{reportBadge}</span>}
+          </button>)}
         </nav>
       </div>
       <div className="sidebar-bottom">
@@ -221,6 +227,8 @@ function App() {
         {owner && section === 'discounts' && <Discounts barbers={data.barbers} monthlyPrice={data.monthlyPriceHalalas}
           call={liveCall} notify={setNotice} refresh={refresh} />}
         {section === 'log' && <Suspense fallback={<p role="status">{t('Loading chair history…')}</p>}><ChairLog key={activeRole} call={liveCall} owner={owner} notify={setNotice} /></Suspense>}
+        {owner && section === 'reports' && <Suspense fallback={<p role="status">{t('Loading reports…')}</p>}><CheckInReports
+          call={liveCall} refresh={refresh} notify={setNotice} openCount={openReports} /></Suspense>}
         {owner && section === 'accounts' && <Suspense fallback={<p role="status">{t('Loading accounts…')}</p>}><AccountManager call={liveCall} notify={setNotice} /></Suspense>}
         {(section === 'complaints' || section === 'announcements') && <Suspense fallback={<p role="status">{t('Loading messages…')}</p>}>
           {section === 'complaints' ? <Complaints key={activeRole} owner={owner} chairs={data.chairs} call={liveCall} notify={setNotice} /> :

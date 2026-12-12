@@ -59,6 +59,7 @@ svg { flex-shrink: 0; vertical-align: middle; }
   text-align: left; background: transparent; color: #655b52; font-weight: 650; font-size: .9rem;
 }
 .nav-item.selected { background: #fcefe7; color: #a83c13; border-color: #fae4d8; font-weight: 760; }
+.nav-count { margin-inline-start: auto; padding: 2px 6px; border-radius: 999px; background: var(--peach); color: var(--accent); font-size: .75rem; }
 button.nav-item:hover { background: #faf4f0; color: #a83c13; }
 .sidebar-bottom { margin-top: auto; }
 .account { padding: 13px 5px 0 4px; border-top: 1px solid var(--line); display: flex; gap: 10px; align-items: center; min-width: 0; }
@@ -428,6 +429,8 @@ body:has(dialog[open], input:focus, textarea:focus, select:focus, .toast) .home-
 .rating-picker label > span { display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid var(--line); border-radius: 8px; }
 .rating-picker label:hover > span, .rating-picker input:checked + span { background: var(--peach); border-color: var(--accent); }
 .rating-picker input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: 2px; }
+.checkin-rating-error { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.report-evidence { margin-block: 8px 14px; }
 .chair-edit-discount { padding: 12px; margin-block: 0 14px; border: 1px solid var(--line); background: var(--peach); border-radius: 9px; }
 .chair-edit-discount-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
 .chair-edit-discount-heading h3 { font-size: 1rem; }
