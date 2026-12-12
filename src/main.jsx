@@ -15,7 +15,7 @@ import { BarberTerms } from './barber-terms';
 import { Discounts } from './discounts';
 import { ChairQrDialog, Owner, OwnerDialog } from './owner';
 import { Customer, Manager } from './visits';
-import { RatingPrompts, ShopRatings } from './ratings';
+import { ShopRatings } from './ratings';
 import { Brand, Button, Modal } from './ui';
 import { LanguageProvider, LanguageSelect, useI18n } from './i18n';
 import { HomeScreenButton, HomeScreenPrompt, HomeScreenProvider } from './home-screen';
@@ -239,8 +239,6 @@ function App() {
     {managerQr && <ChairQrDialog shop={{ name: managerQr.barberName }} chair={managerQr} close={closeDialog} />}
     {owner && dialog && dialog.type !== 'account' && dialog.type !== 'manager-qr' &&
       <OwnerDialog dialog={dialog} monthlyPrice={data.monthlyPriceHalalas} close={closeDialog} call={liveCall} refresh={refresh} notify={setNotice} />}
-    {activeRole === 'customer' && data.name && data.ratingPrompts?.length > 0 && <RatingPrompts key={user.uid} prompts={data.ratingPrompts} call={liveCall}
-      refresh={refresh} notify={setNotice} />}
     {notice && <div role="status" className="toast">{t(notice)}</div>}
   </div>);
 }

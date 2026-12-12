@@ -577,7 +577,7 @@
   "Matching barbershops": "मिलान नाई की दुकान",
   "Barbershop ratings": "नाई की दुकान रेटिंग",
   "Find a shop, compare customer ratings, and request a reservation.": "एक दुकान ढूंढें, ग्राहक रेटिंग की तुलना करें और आरक्षण का अनुरोध करें।",
-  "Browse ratings from confirmed ChairMarks visits.": "पुष्टि की गई ChairMarks विज़िट से रेटिंग ब्राउज़ करें।",
+  "Browse ratings from customers who scanned a ChairMarks QR code.": "उन ग्राहकों से रेटिंग ब्राउज़ करें जिन्होंने ChairMarks QR कोड स्कैन किया है।",
   "Search by shop name or area": "दुकान के नाम या क्षेत्र के आधार पर खोजें",
   "{score} out of 5": "{score} 5 में से",
   "{count} rating": "{count} रेटिंग",
@@ -618,5 +618,7 @@
   "This ratings listing is no longer available.": "यह रेटिंग सूची अब उपलब्ध नहीं है।",
   "Chair subscription discount": "चेयर सदस्यता छूट",
   "Apply discount": "छूट लागू करें",
-  "The ratings service is unavailable. Please try again.": "रेटिंग सेवा उपलब्ध नहीं है। कृपया पुन: प्रयास करें।"
+  "The ratings service is unavailable. Please try again.": "रेटिंग सेवा उपलब्ध नहीं है। कृपया पुन: प्रयास करें।",
+  "How was your experience at this barbershop?": "इस नाई की दुकान पर आपका अनुभव कैसा था?",
+  "This barbershop has already been rated.": "इस नाई की दुकान को पहले ही रेटिंग दी जा चुकी है।"
 }

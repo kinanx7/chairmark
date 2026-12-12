@@ -5,6 +5,7 @@ import { Button, Feedback, Modal } from './ui';
 import { useI18n } from './i18n';
 import { ActivityStatus, ReservationDialog, Reservations } from './reservations';
 import { DiscountOffers, DiscountRate } from './discounts';
+import { ScannedChairRating } from './ratings';
 
 const ChairScanner = lazy(() => import('./scanner').then((module) => ({ default: module.ChairScanner })));
 const chairPaused = 'Check-ins are paused at this chair.';
@@ -273,6 +274,7 @@ export function Customer({ data, code, clearChairLink, call, refresh, notify }) 
   if (!data.name) return <><div className="page-heading"><div><h1>{t('Welcome to ChairMarks')}</h1><p>{t('Your visits and free haircuts in one place.')}</p></div></div><ProfileForm chair={chair} call={call} refresh={refresh} /></>;
 
   return <>
+    {code && <ScannedChairRating key={`scan-rating:${code}`} code={code} call={call} notify={notify} />}
     <div className="page-heading"><div><h1>{t('My visits')}</h1><p>{t('Hi, {name}. See your progress toward a free haircut.', { name: data.name.split(' ')[0] })}</p></div>
       {code && <Button variant="secondary" onClick={() => setScanning(true)}><Camera size={17} />{t('Scan QR code')}</Button>}
     </div>

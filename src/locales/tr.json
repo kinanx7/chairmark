@@ -577,7 +577,7 @@
   "Matching barbershops": "Eşleşen berberler",
   "Barbershop ratings": "Berber derecelendirmeleri",
   "Find a shop, compare customer ratings, and request a reservation.": "Bir mağaza bulun, müşteri puanlarını karşılaştırın ve rezervasyon talebinde bulunun.",
-  "Browse ratings from confirmed ChairMarks visits.": "Onaylanmış ChairMarks ziyaretlerinden alınan puanlara göz atın.",
+  "Browse ratings from customers who scanned a ChairMarks QR code.": "ChairMarks QR kodunu tarayan müşterilerin puanlarına göz atın.",
   "Search by shop name or area": "Mağaza adına veya bölgeye göre arayın\n5 üzerinden",
   "{score} out of 5": "{score}",
   "{count} rating": "{count} derecesi",
@@ -618,5 +618,7 @@
   "This ratings listing is no longer available.": "Bu derecelendirme listesi artık mevcut değil.",
   "Chair subscription discount": "Sandalye abonelik indirimi",
   "Apply discount": "İndirim uygula",
-  "The ratings service is unavailable. Please try again.": "Derecelendirme hizmeti kullanılamıyor. Lütfen tekrar deneyin."
+  "The ratings service is unavailable. Please try again.": "Derecelendirme hizmeti kullanılamıyor. Lütfen tekrar deneyin.",
+  "How was your experience at this barbershop?": "Bu berber dükkanındaki deneyiminiz nasıldı?",
+  "This barbershop has already been rated.": "Bu berber dükkanına zaten puan verildi."
 }

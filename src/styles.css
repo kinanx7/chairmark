@@ -423,7 +423,8 @@ body:has(dialog[open], input:focus, textarea:focus, select:focus, .toast) .home-
 .rating-invite { display: grid; justify-items: center; gap: 6px; padding: 10px; text-align: center; overflow-wrap: anywhere; }
 .rating-invite strong { font-size: 1.2rem; }
 .rating-picker { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; min-width: 0; padding: 0; margin: 0; border: 0; }
-.rating-picker label { cursor: pointer; }
+.rating-picker label { position: relative; cursor: pointer; }
+.rating-picker input[type="radio"] { width: 1px; height: 1px; min-height: 0; padding: 0; margin: 0; border: 0; }
 .rating-picker label > span { display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid var(--line); border-radius: 8px; }
 .rating-picker label:hover > span, .rating-picker input:checked + span { background: var(--peach); border-color: var(--accent); }
 .rating-picker input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: 2px; }

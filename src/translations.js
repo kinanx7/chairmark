@@ -577,7 +577,7 @@ export const translations = {
   'Matching barbershops': ['الصالونات المطابقة', 'মিলে যাওয়া নাপিতের দোকান'],
   'Barbershop ratings': ['تقييمات صالونات الحلاقة', 'নাপিতের দোকানের রেটিং'],
   'Find a shop, compare customer ratings, and request a reservation.': ['ابحث عن صالون وقارن تقييمات العملاء واطلب حجزًا.', 'দোকান খুঁজুন, গ্রাহকের রেটিং তুলনা করুন এবং বুকিংয়ের অনুরোধ পাঠান।'],
-  'Browse ratings from confirmed ChairMarks visits.': ['تصفّح تقييمات الزيارات المؤكدة على ChairMarks.', 'ChairMarks-এ নিশ্চিত ভিজিটের রেটিং দেখুন।'],
+  'Browse ratings from customers who scanned a ChairMarks QR code.': ['تصفّح تقييمات العملاء الذين مسحوا رمز QR من ChairMarks.', 'যে গ্রাহকেরা ChairMarks-এর QR কোড স্ক্যান করেছেন, তাঁদের রেটিং দেখুন।'],
   'Search by shop name or area': ['ابحث باسم الصالون أو المنطقة', 'দোকানের নাম বা এলাকা দিয়ে খুঁজুন'],
   '{score} out of 5': ['{score} من 5', '৫ এর মধ্যে {score}'],
   '{count} rating': ['تقييم واحد ({count})', '{count}টি রেটিং'],
@@ -619,4 +619,6 @@ export const translations = {
   'Chair subscription discount': ['خصم اشتراك الكرسي', 'চেয়ারের সাবস্ক্রিপশন ছাড়'],
   'Apply discount': ['تطبيق خصم', 'ছাড় প্রয়োগ করুন'],
   'The ratings service is unavailable. Please try again.': ['خدمة التقييمات غير متاحة. يُرجى المحاولة مجددًا.', 'রেটিং সেবা এখন পাওয়া যাচ্ছে না। আবার চেষ্টা করুন।'],
+  'How was your experience at this barbershop?': ['كيف كانت تجربتك في صالون الحلاقة هذا؟', 'এই নাপিতের দোকানে আপনার অভিজ্ঞতা কেমন ছিল?'],
+  'This barbershop has already been rated.': ['سبق تقييم صالون الحلاقة هذا.', 'এই নাপিতের দোকানটিকে আগেই রেটিং দেওয়া হয়েছে।'],
 };

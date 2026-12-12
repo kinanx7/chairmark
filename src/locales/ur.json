@@ -577,7 +577,7 @@
   "Matching barbershops": "مماثل حجام کی دکانیں۔",
   "Barbershop ratings": "باربر شاپ کی درجہ بندی",
   "Find a shop, compare customer ratings, and request a reservation.": "ایک دکان تلاش کریں، کسٹمر کی درجہ بندی کا موازنہ کریں، اور ریزرویشن کی درخواست کریں۔",
-  "Browse ratings from confirmed ChairMarks visits.": "تصدیق شدہ ChairMarks دوروں سے درجہ بندی براؤز کریں۔",
+  "Browse ratings from customers who scanned a ChairMarks QR code.": "ان صارفین کی درجہ بندی براؤز کریں جنہوں نے ChairMarks QR کوڈ اسکین کیا ہے۔",
   "Search by shop name or area": "دکان کے نام یا علاقے کے لحاظ سے تلاش کریں۔\n5 میں سے",
   "{score} out of 5": "{score}",
   "{count} rating": "{count} درجہ بندی",
@@ -618,5 +618,7 @@
   "This ratings listing is no longer available.": "یہ درجہ بندی کی فہرست اب دستیاب نہیں ہے۔",
   "Chair subscription discount": "چیئر سبسکرپشن ڈسکاؤنٹ",
   "Apply discount": "ڈسکاؤنٹ کا اطلاق کریں۔",
-  "The ratings service is unavailable. Please try again.": "ریٹنگ سروس دستیاب نہیں ہے۔ براہ کرم دوبارہ کوشش کریں۔"
+  "The ratings service is unavailable. Please try again.": "ریٹنگ سروس دستیاب نہیں ہے۔ براہ کرم دوبارہ کوشش کریں۔",
+  "How was your experience at this barbershop?": "اس حجام کی دکان پر آپ کا تجربہ کیسا رہا؟",
+  "This barbershop has already been rated.": "اس حجام کی دکان کو پہلے ہی درجہ دیا جا چکا ہے۔"
 }

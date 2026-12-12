@@ -77,7 +77,7 @@ export function ShopRatings({ call, refresh, notify, canBook, owner }) {
   const visible = page?.query === query && page.visibility === visibility ? page : null;
   return <>
     <div className="page-heading"><div><h1>{t('Barbershop ratings')}</h1>
-      <p>{t(canBook ? 'Find a shop, compare customer ratings, and request a reservation.' : 'Browse ratings from confirmed ChairMarks visits.')}</p>
+      <p>{t(canBook ? 'Find a shop, compare customer ratings, and request a reservation.' : 'Browse ratings from customers who scanned a ChairMarks QR code.')}</p>
     </div></div>
     <div className="ratings-controls">
       <label className="search rating-search"><Search aria-hidden="true" size={18} />
@@ -127,33 +127,49 @@ export function ShopRatings({ call, refresh, notify, canBook, owner }) {
   </>;
 }
 
-function RateVisit({ prompt, call, done, refresh }) {
+function ratingDeviceId() {
+  const key = 'chairmarks-rating-device';
+  function readOrCreate() {
+    try {
+      const saved = localStorage.getItem(key);
+      if (saved) return saved;
+      const deviceId = crypto.randomUUID();
+      localStorage.setItem(key, deviceId);
+      return deviceId;
+    } catch {
+      return null;
+    }
+  }
+  return navigator.locks?.request(key, readOrCreate) ?? readOrCreate();
+}
+
+function RateShop({ code, prompt, call, close, notify }) {
   const { t, number } = useI18n();
-  const [score, setScore] = useState(prompt.score ?? 0);
+  const [score, setScore] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  async function save(value) {
+  async function save(event) {
+    event.preventDefault();
     if (busy) return;
     setBusy(true);
     setError('');
     try {
-      await call('rateBarbershop', { barberId: prompt.barberId, visitId: prompt.visitId, score: value });
-      done(prompt.visitId, value !== null);
-      refresh().catch(() => {});
+      const { rated } = await call('rateBarbershop', { code, deviceId: prompt.deviceId, score });
+      close();
+      notify(rated ? 'Thanks for your rating.' : 'This barbershop has already been rated.');
     } catch (cause) {
-      setError(callableMessage(cause));
-      if (cause.code === 'functions/failed-precondition' || cause.code === 'functions/not-found') refresh().catch(() => {});
+      setError(ratingsError(cause));
     } finally { setBusy(false); }
   }
 
-  return <Modal title={t('Rate your barbershop')} close={() => save(null)} className="rating-dialog">
+  return <Modal title={t('Rate your barbershop')} close={() => { if (!busy) close(); }} className="rating-dialog">
     <div className="rating-invite">
       <span className="metric-icon"><Star size={25} aria-hidden="true" /></span>
       <strong><bdi>{prompt.barberName}</bdi></strong>
-      <p className="muted">{t('Your visit is confirmed. How was your experience?')}</p>
+      <p className="muted">{t('How was your experience at this barbershop?')}</p>
     </div>
-    <form className="stack-form" onSubmit={(event) => { event.preventDefault(); save(score); }}>
+    <form className="stack-form" onSubmit={save}>
       <fieldset className="rating-picker" disabled={busy}><legend className="sr-only">{t('Choose a star rating')}</legend>
         {stars.map((i) => <label key={i}>
           <input className="sr-only" type="radio" name="rating" value={i} checked={score === i} onChange={() => setScore(i)} required />
@@ -163,29 +179,38 @@ function RateVisit({ prompt, call, done, refresh }) {
       </fieldset>
       <Feedback error>{error}</Feedback>
       <div className="modal-actions">
-        <Button variant="secondary" onClick={() => save(null)} disabled={busy}>{t('Skip rating')}</Button>
+        <Button variant="secondary" onClick={close} disabled={busy}>{t('Skip rating')}</Button>
         <Button type="submit" disabled={!score || busy}>{t(busy ? 'Saving…' : 'Submit rating')}</Button>
       </div>
     </form>
   </Modal>;
 }
 
-export function RatingPrompts({ prompts, call, refresh, notify }) {
-  const [handled, setHandled] = useState([]);
+export function ScannedChairRating({ code, call, notify }) {
+  const [prompt, setPrompt] = useState(null);
   const [blocked, setBlocked] = useState(true);
 
   useEffect(() => {
+    let active = true;
+    async function prepare() {
+      const deviceId = await ratingDeviceId();
+      if (!active || !deviceId) return;
+      const result = await call('getScannedChairRating', { code, deviceId });
+      if (active && result.eligible) setPrompt({ barberName: result.barberName, deviceId });
+    }
+    prepare().catch(() => {});
+    return () => { active = false; };
+  }, [call, code]);
+
+  useEffect(() => {
+    if (!prompt) return undefined;
     function update() { setBlocked(Boolean(document.querySelector('dialog[open]:not(.rating-dialog)'))); }
     const observer = new MutationObserver(update);
     observer.observe(document.getElementById('root'), { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] });
     update();
     return () => observer.disconnect();
-  }, []);
+  }, [prompt]);
 
-  const prompt = prompts?.find((item) => !handled.includes(item.visitId));
   if (!prompt || blocked) return null;
-  return <RateVisit key={prompt.visitId} prompt={prompt} call={call} refresh={refresh} done={(id, rated) => {
-    setHandled((current) => [...current, id]);
-    if (rated) notify('Thanks for your rating.');
-  }} />;
+  return <RateShop code={code} prompt={prompt} call={call} close={() => setPrompt(null)} notify={notify} />;
 }

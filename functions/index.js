@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getDatabaseWithUrl } from 'firebase-admin/database';
@@ -272,24 +272,20 @@ async function customerSavedChairs(uid, profile, legacyThreshold) {
 async function customerDashboard(uid) {
   const [profile, requiredVisits] = await Promise.all([read(`profiles/${uid}`), threshold()]);
   const historyQuery = Promise.all(Object.keys(profile?.barbers ?? {}).map(async (barberId) => {
-    const [card, visits, reservations, shop, deletedAt, chairs, rating, completed] = await Promise.all([
+    const [card, visits, reservations, shop, deletedAt, chairs] = await Promise.all([
       read(`${shopPath(barberId)}/cards/${uid}`), listActivity(barberId, 'visits', 'customerTimeline', `${uid}:`, 50, true),
       listActivity(barberId, 'reservations', 'customerTimeline', `${uid}:`, 50, true),
       read(`directory/${barberId}`), read(`${shopPath(barberId)}/deletedAt`), read(`${shopPath(barberId)}/chairs`),
-      read(`${shopPath(barberId)}/ratings/${uid}`), read(`${shopPath(barberId)}/ratingPrompts/${uid}`),
     ]);
     const hasChair = (entry) => chairs?.[entry.chairId] && !chairs[entry.chairId].deletedAt;
-    const prompt = completed && shop && !deletedAt && hasChair(completed) && isNewRatingPrompt(completed, rating) ?
-      { barberId, barberName: shop.name, visitId: completed.visitId, reviewedAt: completed.reviewedAt, score: rating?.score ?? null } : null;
     return { card: card && shop ? { barberId, barberName: shop.name, unavailable: Boolean(deletedAt), ...card } : null,
-      visits: visits.filter(hasChair), reservations: reservations.filter(hasChair), prompt };
+      visits: visits.filter(hasChair), reservations: reservations.filter(hasChair) };
   }));
   const [history, savedChairs] = await Promise.all([historyQuery, customerSavedChairs(uid, profile, requiredVisits)]);
   const visits = history.flatMap((item) => item.visits).sort((a, b) => b.createdAt - a.createdAt).slice(0, 50);
   return { role: 'customer', name: profile?.name ?? '', threshold: requiredVisits, visits, savedChairs,
     reservations: history.flatMap((item) => item.reservations).sort((a, b) => b.createdAt - a.createdAt).slice(0, 50),
-    cards: history.map((item) => item.card).filter(Boolean),
-    ratingPrompts: history.map((item) => item.prompt).filter(Boolean).sort((a, b) => b.reviewedAt - a.reviewedAt) };
+    cards: history.map((item) => item.card).filter(Boolean) };
 }
 
 export const getDashboard = callable(async (request) => {
@@ -856,46 +852,62 @@ export const reviewVisit = callable(async (request) => {
         const counts = state.counts ??= {};
         counts.approved = (counts.approved ?? 0) + 1;
       }
-      const prompts = state.ratingPrompts ??= {};
-      const prompt = { visitId, chairId: visit.chairId, reviewedAt };
-      if (isNewRatingPrompt(prompt, prompts[visit.customerId])) prompts[visit.customerId] = prompt;
     }
     finishVisit(state, visitId, visit, status, reviewedAt);
     return { status };
   });
 });
 
-function isNewRatingPrompt(prompt, previous) {
-  return !previous || prompt.reviewedAt > previous.reviewedAt ||
-    (prompt.reviewedAt === previous.reviewedAt && prompt.visitId > previous.visitId);
+function ratingDeviceKey(barberId, deviceId) {
+  if (typeof deviceId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(deviceId)) {
+    throw new HttpsError('invalid-argument', 'This link or request is invalid.');
+  }
+  return createHash('sha256').update(`${barberId}:${deviceId}`).digest('hex');
 }
+
+export const getScannedChairRating = callable(async (request) => {
+  const uid = await requireCustomer(request);
+  const { barberId, chairId } = await resolveChair(request.data?.code);
+  const deviceKey = ratingDeviceKey(barberId, request.data?.deviceId);
+  const [chair, listing, rating, deviceUsed] = await Promise.all([
+    readActiveChair(barberId, chairId), read(`directory/${barberId}`), read(`${shopPath(barberId)}/ratings/${uid}`),
+    read(`${shopPath(barberId)}/ratingDevices/${deviceKey}`),
+  ]);
+  requireActiveChair(chair);
+  const barberName = requiredRecord(listing, 'This barber could not be found.').name;
+  return { barberName, eligible: !rating?.score && !deviceUsed };
+});
 
 export const rateBarbershop = callable(async (request) => {
   const uid = await requireCustomer(request);
-  const barberId = id(request.data?.barberId);
-  const visitId = id(request.data?.visitId, 220);
   const score = request.data?.score;
-  if (score !== null && (!Number.isInteger(score) || score < 1 || score > 5)) {
+  if (!Number.isInteger(score) || score < 1 || score > 5) {
     throw new HttpsError('invalid-argument', 'Choose a rating from 1 to 5 stars.');
   }
-  return transactShop(barberId, (shop) => {
+  const code = id(request.data?.code);
+  const { barberId } = await resolveChair(code);
+  const deviceKey = ratingDeviceKey(barberId, request.data?.deviceId);
+  const ratedAt = Date.now();
+  return transactRecord(ref(), (database) => {
+    if (database.accountDeletions?.[uid]) {
+      throw new HttpsError('unauthenticated', 'This account was deleted. Sign up again to continue.', { reason: 'account-deleted' });
+    }
+    const pointer = database.chairCodes?.[code];
+    const shop = database.shops?.[barberId];
+    if (pointer?.barberId !== barberId || !database.directory?.[barberId] || !shop) {
+      throw new HttpsError('not-found', 'This chair is no longer available.');
+    }
     requireActiveShop(shop);
-    const previous = shop.ratings?.[uid];
-    if (previous?.visitId === visitId) return { ok: true };
-    const prompt = shop.ratingPrompts?.[uid];
-    if (prompt?.visitId !== visitId || !isNewRatingPrompt(prompt, previous)) {
-      throw new HttpsError('failed-precondition', 'This visit is no longer available to rate.');
-    }
-    requireActiveChair(shop.chairs?.[prompt.chairId]);
+    requireActiveChair(shop.chairs?.[pointer.chairId]);
     const ratings = shop.ratings ??= {};
+    const devices = shop.ratingDevices ??= {};
+    if (ratings[uid]?.score || devices[deviceKey]) return { rated: false };
     const summary = shop.ratingSummary ??= { total: 0, count: 0 };
-    if (score !== null) {
-      summary.total += score - (previous?.score ?? 0);
-      if (!previous?.score) summary.count++;
-    }
-    const currentScore = score ?? previous?.score;
-    ratings[uid] = { visitId, reviewedAt: prompt.reviewedAt, ...(currentScore && { score: currentScore }) };
-    return { ok: true };
+    summary.total += score;
+    summary.count++;
+    ratings[uid] = { score, ratedAt };
+    devices[deviceKey] = true;
+    return { rated: true };
   });
 });
 
