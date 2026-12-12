@@ -29,7 +29,7 @@ export function ThemeProvider({ children }) {
 
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#171310' : '#faf9f6');
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#1b1613' : '#faf7f2');
   }, [dark]);
 
   function toggle() {

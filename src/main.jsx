@@ -1,7 +1,7 @@
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { onIdTokenChanged, signOut } from 'firebase/auth';
-import { BadgePercent, CalendarDays, ClipboardList, Flag, Gift, LayoutGrid, LogOut, Mail, MessageSquare, Rocket, Scissors, Star, Store, UserRoundPlus, Users } from 'lucide-react';
+import { BadgePercent, CalendarDays, ClipboardList, Ellipsis, Flag, Gift, LayoutGrid, LogOut, Mail, MessageSquare, Rocket, Star, Store, UserRoundPlus, Users } from 'lucide-react';
 import '@fontsource-variable/dm-sans';
 import '@fontsource-variable/manrope';
 import '@fontsource-variable/noto-sans-arabic';
@@ -48,8 +48,31 @@ const managerNavigation = { overview: { label: 'Visit requests', icon: LayoutGri
 const pendingManagerNavigation = { overview: managerNavigation.overview };
 const customerNavigation = { overview: { label: 'My visits', icon: Gift }, ratings: navigation.ratings };
 const roles = { owner: 'Owner', manager: 'Chair manager', customer: 'Customer', applicant: 'Chair manager' };
+const shortTabLabels = { 'Barbers & chairs': 'Barbers', 'Barbershop ratings': 'Ratings', 'Visit requests': 'Visits' };
 
-function AccountDetails({ account, name, data, close }) {
+function MobileNavigation({ menu, section, owner, openReports, reportBadge, navigate, openMenu }) {
+  const { t } = useI18n();
+  const keys = owner ? ['overview', 'barbers', 'reports'] : Object.keys(menu);
+  if (keys.length < 2) return null;
+  return <nav className="mobile-nav" aria-label={t('Workspace')}>
+    {keys.map((key) => {
+      const { label, icon: Icon } = menu[key];
+      return <button key={key} type="button" className="mobile-tab" aria-label={t(label)}
+        aria-current={section === key ? 'page' : undefined} onClick={() => navigate(key)}>
+        <span className="mobile-tab-icon">
+          <Icon size={21} aria-hidden="true" />
+          {key === 'reports' && openReports > 0 && <span className="mobile-tab-count" aria-hidden="true">{reportBadge}</span>}
+        </span>
+        <span>{t(shortTabLabels[label] ?? label)}</span>
+      </button>;
+    })}
+    {owner && <button type="button" className="mobile-tab" aria-haspopup="dialog" aria-current={!keys.includes(section) ? 'page' : undefined} onClick={openMenu}>
+      <span className="mobile-tab-icon"><Ellipsis size={23} aria-hidden="true" /></span><span>{t('More')}</span>
+    </button>}
+  </nav>;
+}
+
+function AccountDetails({ account, name, data, close, logOut }) {
   const { t } = useI18n();
   return <Modal title={t('Account details')} close={close}>
     <dl className="profile-details">
@@ -61,6 +84,7 @@ function AccountDetails({ account, name, data, close }) {
       {data.role === 'manager' && <div><dt>{t('Assigned chairs')}</dt><dd><ul>{data.chairs.map((chair) =>
         <li key={chair.id}><bdi>{chair.barberName}</bdi> · <bdi>{chair.name}</bdi></li>)}</ul></dd></div>}
     </dl>
+    <div className="modal-actions mobile-signout"><Button variant="secondary" onClick={logOut}><LogOut size={17} />{t('Sign out')}</Button></div>
   </Modal>;
 }
 
@@ -183,10 +207,11 @@ function App() {
   const initials = accountName.split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
   const managerQr = activeRole === 'manager' && dialog?.type === 'manager-qr' && data.chairs.find((chair) => chair.id === dialog.chairId && chair.code);
   const closeDialog = () => setDialog(null);
+  const openAccount = () => setDialog({ type: 'account' });
   const date = new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'long', timeZone: 'Asia/Riyadh' }).format(new Date());
   const workspace = { owner: 'Owner workspace', manager: 'Manager workspace', customer: 'Customer workspace', applicant: 'Manager workspace' }[activeRole];
 
-  return renderPage(<div className="shell">
+  return renderPage(<div className={`shell${activeRole !== 'applicant' ? ' has-mobile-nav' : ''}`}>
     <a className="skip" href="#main">{t('Skip to content')}</a>
     <aside className={`sidebar ${compactWorkspace ? 'workspace-sidebar' : 'visitor-sidebar'}`}>
       <button className="sidebar-brand" type="button" aria-label="ChairMarks" onClick={() => navigate('overview')}><Brand /></button>
@@ -207,7 +232,7 @@ function App() {
       </div>
       <div className="sidebar-bottom">
         <div className="account">
-          <button type="button" className="avatar" aria-label={t('Account details')} title={t('Account details')} aria-haspopup="dialog" onClick={() => setDialog({ type: 'account' })}>{initials}</button>
+          <button type="button" className="avatar" aria-label={t('Account details')} title={t('Account details')} aria-haspopup="dialog" onClick={openAccount}>{initials}</button>
           <div><strong><bdi>{accountName}</bdi></strong><small>{t(roles[activeRole])}{activeRole === 'applicant' && <> · {t('Pending')}</>}</small></div>
           <button type="button" className="icon-button logout" aria-label={t('Sign out')} title={t('Sign out')} onClick={logOut}><LogOut size={17} /></button>
         </div>
@@ -215,17 +240,20 @@ function App() {
     </aside>
     <div className="workspace">
       <header className="topbar">
+        <button className="sidebar-brand compact-brand" type="button" aria-label="ChairMarks" onClick={() => navigate('overview')}><Brand /></button>
         <div className="breadcrumb"><span>{t(workspace)}</span><span className="crumb-divider">/</span><strong>{t(breadcrumb)}</strong></div>
         <div className="top-actions">
           <span className="date"><CalendarDays size={16} /> {date}</span>
           {activeRole === 'manager' && <Suspense fallback={null}><AnnouncementRocket key={user.uid} call={liveCall} status={data.announcements}
             open={() => setDialog({ type: 'announcements' })} close={closeDialog} showing={dialog?.type === 'announcements'} /></Suspense>}
           <HomeScreenButton />
-          <SettingsButton key={user.uid} receiveOffers={data.receiveOffers} call={liveCall}
-            onPreference={owner ? undefined : (value) => {
+          <SettingsButton key={user.uid} receiveOffers={data.receiveOffers} showOffers={data.showOffers} call={liveCall}
+            onPreference={owner ? undefined : (preferences) => {
               loadVersion.current++;
-              setData((current) => current && { ...current, receiveOffers: value });
+              setData((current) => current && { ...current, ...preferences });
             }} />
+          <button type="button" className="avatar compact-account" aria-label={t('Account details')} title={t('Account details')}
+            aria-haspopup="dialog" onClick={openAccount}>{initials}</button>
         </div>
       </header>
       <main id="main" className="main">
@@ -244,18 +272,28 @@ function App() {
           {section === 'complaints' ? <Complaints key={activeRole} owner={owner} chairs={data.chairs} call={liveCall} notify={setNotice} /> :
             <Announcements call={liveCall} notify={setNotice} />}
         </Suspense>}
-        {owner && ['overview', 'barbers', 'loyalty'].includes(section) && <Owner data={data} screen={section} setScreen={navigate} open={setDialog} date={date} call={liveCall} refresh={refresh} notify={setNotice} />}
+        {owner && ['overview', 'barbers', 'loyalty'].includes(section) && <Owner data={data} screen={section} setScreen={navigate} open={setDialog} call={liveCall} refresh={refresh} notify={setNotice} />}
         {activeRole === 'manager' && section === 'overview' && <Manager key={user.uid} data={data} call={liveCall} refresh={refresh} notify={setNotice} showDiscounts={!dialog}
           showQr={(chairId) => setDialog({ type: 'manager-qr', chairId })} />}
         {activeRole === 'customer' && section === 'overview' && <Customer data={data} code={scanCode} clearChairLink={clearChairLink}
           call={liveCall} refresh={refresh} notify={setNotice} />}
         {activeRole === 'applicant' && <PendingBarberApplication application={data.application} refresh={refresh} />}
-        <footer className="main-footer"><Scissors size={14} /> <span>ChairMarks</span><span className="footer-divider" /> {t('Barber loyalty')}</footer>
       </main>
     </div>
-    {dialog?.type === 'account' && <AccountDetails account={user} name={accountName} data={data} close={closeDialog} />}
+    <MobileNavigation menu={menu} section={section} owner={owner} openReports={openReports} reportBadge={reportBadge}
+      navigate={navigate} openMenu={() => setDialog({ type: 'workspace-menu' })} />
+    {dialog?.type === 'account' && <AccountDetails account={user} name={accountName} data={data} close={closeDialog} logOut={logOut} />}
+    {owner && dialog?.type === 'workspace-menu' && <Modal title={t('Workspace')} className="workspace-menu" close={closeDialog}>
+      <nav aria-label={t('Workspace')}>
+        {Object.entries(menu).map(([key, item]) => <button key={key} type="button" className={`nav-item ${section === key ? 'selected' : ''}`}
+          aria-current={section === key ? 'page' : undefined} onClick={() => { closeDialog(); navigate(key); }}>
+          <item.icon size={19} aria-hidden="true" />{t(item.label)}
+          {key === 'reports' && openReports > 0 && <span className="nav-count">{reportBadge}</span>}
+        </button>)}
+      </nav>
+    </Modal>}
     {managerQr && <ChairQrDialog shop={{ name: managerQr.barberName }} chair={managerQr} close={closeDialog} />}
-    {owner && dialog && dialog.type !== 'account' && dialog.type !== 'manager-qr' &&
+    {owner && dialog && !['account', 'manager-qr', 'workspace-menu'].includes(dialog.type) &&
       <OwnerDialog dialog={dialog} monthlyPrice={data.monthlyPriceHalalas} close={closeDialog} call={liveCall} refresh={refresh} notify={setNotice} />}
     {notice && <div role="status" className="toast">{t(notice)}</div>}
   </div>);

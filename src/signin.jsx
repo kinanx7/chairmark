@@ -46,10 +46,11 @@ function continueUrl() {
   return url.href;
 }
 
-function AuthLayout({ children, barber = false }) {
+function AuthLayout({ children, barber = false, showBanner = false }) {
   return <main className="auth-layout">
     <section className={`auth-panel${barber ? ' barber-auth-panel' : ''}`}>
       <div className="auth-top"><Brand /><div className="top-actions"><HomeScreenButton /><SettingsButton /></div></div>
+      {showBanner && <div className="auth-banner" aria-hidden="true" />}
       <div className="auth-box">{children}</div>
     </section>
     <div className="auth-photo" aria-hidden="true" />
@@ -214,7 +215,7 @@ export function AuthPage({ scanCode, clearChairLink, call, reportVerification })
   const button = emailMode ? (resetting ? 'Send reset link' : signingUp ? 'Create account' : 'Sign in') :
     confirmation ? 'Verify code' : 'Send SMS code';
 
-  return <AuthLayout barber={barberSignup && !confirmation}>
+  return <AuthLayout barber={barberSignup && !confirmation} showBanner={!scanCode && !confirmation && !barberSignup && !resetting}>
     {chair && <p className="scan-tag"><QrCode size={18} /> <bdi>{chair.barberName}</bdi> · <bdi>{chair.chairName}</bdi></p>}
     {chair?.suspended && <Feedback error>Check-ins are paused at this chair.</Feedback>}
     <span className="metric-icon auth-icon">{emailMode ? <Mail size={23} /> : <Smartphone size={23} />}</span>

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Settings } from 'lucide-react';
 import { LanguageSelect, useI18n } from './i18n';
 import { callableMessage } from './model';
@@ -30,44 +30,45 @@ export async function submitOfferChoice(account, call) {
   try { sessionStorage.removeItem(draftKey); } catch { /* Retrying the saved choice is safe. */ }
 }
 
-export function SettingsButton({ receiveOffers, call, onPreference }) {
+export function SettingsButton({ receiveOffers, showOffers, call, onPreference }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
-  const [enabled, setEnabled] = useState(receiveOffers === true);
-  const [saving, setSaving] = useState(false);
+  const [pending, setPending] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  useEffect(() => {
-    if (!saving) setEnabled(receiveOffers === true);
-  }, [receiveOffers, saving]);
-
-  async function toggle(event) {
-    const checked = event.target.checked;
-    setEnabled(checked);
-    setSaving(true);
+  async function toggle(channel, enabled) {
+    setPending({ channel, enabled });
     setError('');
     setNotice('');
     try {
-      const result = await call('saveOfferPreference', { enabled: checked });
-      onPreference(result.receiveOffers);
+      const result = await call('saveOfferPreference', { channel, enabled });
+      onPreference(result);
       setNotice('Offer preference saved.');
     } catch (cause) {
-      setEnabled(receiveOffers === true);
       setError(callableMessage(cause));
-    } finally { setSaving(false); }
+    } finally { setPending(null); }
   }
 
   return <>
     <button type="button" className="icon-button settings-button" aria-label={t('Settings')} title={t('Settings')}
       aria-haspopup="dialog" onClick={() => { setError(''); setNotice(''); setOpen(true); }}><Settings size={19} aria-hidden="true" /></button>
-    {open && <Modal title={t('Settings')} close={() => { if (!saving) setOpen(false); }}>
+    {open && <Modal title={t('Settings')} close={() => { if (!pending) setOpen(false); }}>
       <div className="settings-options">
         <div className="setting-row"><strong>{t('Language')}</strong><LanguageSelect /></div>
         <ThemeSetting />
-        {onPreference && <div className="setting-row setting-consent">
-          <label><input type="checkbox" role="switch" checked={enabled} onChange={toggle} disabled={saving} /><strong>{t(offersLabel)}</strong></label>
-          <p>{t(offersDetails)}</p>
-        </div>}
+        {onPreference && <>
+          <label className="setting-row"><strong>{t('Show offers in ChairMarks')}</strong>
+            <input type="checkbox" role="switch" checked={pending?.channel === 'app' ? pending.enabled : showOffers !== false}
+              onChange={(event) => toggle('app', event.target.checked)} disabled={Boolean(pending)} />
+          </label>
+          <div className="setting-row setting-consent">
+            <label><strong>{t(offersLabel)}</strong>
+              <input type="checkbox" role="switch" checked={pending?.channel === 'contact' ? pending.enabled : receiveOffers === true}
+                onChange={(event) => toggle('contact', event.target.checked)} disabled={Boolean(pending)} />
+            </label>
+            <p>{t(offersDetails)}</p>
+          </div>
+        </>}
       </div>
       <Feedback error>{error}</Feedback><Feedback>{notice}</Feedback>
     </Modal>}

@@ -8,6 +8,7 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { maximumMonthlyPriceHalalas, subscriptionCharge, subscriptionCycleDays } from './subscription.js';
 import { barberTermsVersion } from './barber-terms.js';
 import { addManagerCheckIn, chairCards, checkInDay, trackChairCustomer, visitDay } from './chair-activity.js';
+import { maxImportedShops, maxShopAddressLength, maxShopNameLength, parseShopImport } from './shop-import.js';
 
 const app = initializeApp();
 const ownerEmail = defineString('CHAIRMARK_OWNER_EMAIL');
@@ -499,19 +500,20 @@ function updateOwnProfile(uid, mutate) {
 }
 
 function offerView(profile) {
-  return { receiveOffers: profile?.offers?.enabled ?? null };
+  return { receiveOffers: profile?.offers?.enabled ?? null, showOffers: profile?.showOffers !== false };
 }
 
 export const saveOfferPreference = callable(async (request) => {
   const auth = requiredAuth(request);
-  const { enabled, signup = false } = request.data ?? {};
-  if (typeof enabled !== 'boolean' || typeof signup !== 'boolean') {
+  const { enabled, signup = false, channel = 'contact' } = request.data ?? {};
+  if (typeof enabled !== 'boolean' || typeof signup !== 'boolean' || !['contact', 'app'].includes(channel) || (signup && channel !== 'contact')) {
     throw new HttpsError('invalid-argument', 'This link or request is invalid.');
   }
   if (!(signup && auth.token.firebase?.sign_in_provider === 'password' && validEmail(auth.token.email))) verifiedIdentity(auth);
   const updatedAt = Date.now();
   return updateOwnProfile(auth.uid, (profile) => {
-    if (!signup || !profile.offers) profile.offers = { enabled, updatedAt, source: signup ? 'signup' : 'settings' };
+    if (channel === 'app') profile.showOffers = enabled;
+    else if (!signup || !profile.offers) profile.offers = { enabled, updatedAt, source: signup ? 'signup' : 'settings' };
     return offerView(profile);
   });
 });
@@ -533,24 +535,33 @@ export const addBarber = callable(async (request) => {
 
 export const importBarbershops = callable(async (request) => {
   requiredOwner(request);
-  const { names, area: inputArea } = request.data ?? {};
-  if (!Array.isArray(names) || !names.length || names.length > 100) {
-    throw new HttpsError('invalid-argument', 'Enter up to 100 barbershop names, one per line.');
+  const { shops, names, area: inputArea } = request.data ?? {};
+  let rows = shops;
+  if (rows == null && Array.isArray(names) && names.length <= maxImportedShops && names.every((value) => typeof value === 'string')) {
+    const parsed = parseShopImport(names.join('\n'));
+    if (parsed.invalidLine) throw new HttpsError('invalid-argument', 'This link or request is invalid.');
+    rows = parsed.shops;
   }
-  const area = inputArea ? label(inputArea, 'area') : '';
+  if (!Array.isArray(rows) || !rows.length || rows.length > maxImportedShops) {
+    throw new HttpsError('invalid-argument', 'Enter up to 100 shops, one per row.');
+  }
+  const fallbackArea = inputArea ? label(inputArea, 'location', maxShopAddressLength) : '';
   const now = Date.now();
-  const entries = names.map((value) => ({ key: ref('directory').push().key, name: label(value, 'barbershop name') }));
+  const entries = rows.map((row) => ({
+    key: ref('directory').push().key, name: label(row?.name, 'barbershop name', maxShopNameLength),
+    area: row.area == null || row.area === '' ? fallbackArea : label(row.area, 'location', maxShopAddressLength),
+  }));
   return transactRecord(ref(), (database) => {
     const directory = database.directory ??= {};
     let added = 0;
-    for (const { key, name } of entries) {
+    for (const { key, name, area } of entries) {
       const shopId = findDirectoryShop(database, name, area, !area) ?? key;
       if (directory[shopId] && !directory[shopId].pendingListing) continue;
       const shop = directory[shopId] ??= { name, area, createdAt: now };
       delete shop.pendingListing;
       added++;
     }
-    return { added, skipped: names.length - added };
+    return { added, skipped: entries.length - added };
   }, { allowEmpty: true });
 });
 
@@ -1806,7 +1817,7 @@ async function accountSummary(user) {
   return { uid: user.uid, name: profile?.name || manager?.managerName || application?.name || user.displayName || '', email: user.email ?? '', phone: user.phoneNumber ?? '',
     offerContacts: [user.emailVerified && user.email, user.phoneNumber].filter(Boolean),
     role: owner ? 'owner' : manager ? 'manager' : application?.status === 'pending' ? 'applicant' : 'customer',
-    protected: owner, pendingDeletion: Boolean(deletion), ...offerView(!user.disabled && verified ? profile : null) };
+    protected: owner, pendingDeletion: Boolean(deletion), receiveOffers: !user.disabled && verified ? profile?.offers?.enabled ?? null : null };
 }
 
 function searchText(value) {

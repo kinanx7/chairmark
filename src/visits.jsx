@@ -131,41 +131,33 @@ function Activity({ visits }) {
   </section>;
 }
 
-function SavedChairs({ chairs, error, book, showProgress }) {
-  const { t } = useI18n();
-  return <section className="customer-balances" aria-labelledby="saved-chairs-title">
-    <h2 id="saved-chairs-title">{t('Saved chairs')}</h2>
-    <Feedback error>{error}</Feedback>
-    {chairs.length ? <ul className="balance-grid saved-chair-list">{chairs.map((chair) => <li className="panel saved-chair" key={chair.chairId}>
-      <button type="button" className="saved-chair-summary" aria-haspopup="dialog" onClick={() => showProgress(chair.chairId)}>
-        <span className="chair-icon"><Armchair size={21} aria-hidden="true" /></span>
-        <span className="saved-chair-details"><strong><bdi>{chair.barberName}</bdi></strong><small><bdi>{chair.chairName}</bdi></small>
-          <span className="progress-action">{t('View progress')}</span></span>
-      </button>
-      <Button variant="secondary" className="saved-chair-booking" disabled={!chair.available} onClick={() => book(chair)}>
-        <CalendarDays size={16} aria-hidden="true" />{t(chair.available ? 'Book appointment' : 'Unavailable for booking')}
-      </Button>
-    </li>)}</ul> : <div className="panel empty-state">{t('Scan a chair QR code to save it for future bookings.')}</div>}
-  </section>;
-}
-
-function LoyaltyCards({ chairs, showProgress }) {
+function LoyaltyCards({ chairs, error, book, showProgress }) {
   const { t, number } = useI18n();
-  return <section className="customer-balances" aria-labelledby="balance-title">
-    <h2 id="balance-title">{t('My loyalty cards')}</h2>
-    {chairs.length ? <div className="balance-grid">
-      {chairs.map((chair) => {
-        const available = chair.availableCredits ?? 0;
-        return <button type="button" className="panel balance-card balance-card-button" key={chair.chairId}
-          aria-haspopup="dialog" onClick={() => showProgress(chair.chairId)}>
-          <span className="metric-icon"><Scissors size={22} aria-hidden="true" /></span>
-          <span className="balance-card-name"><bdi>{chair.barberName}</bdi> · <bdi>{chair.chairName}</bdi></span>
-          <small>{chair.threshold == null ? t('Reward progress is unavailable.') : available >= chair.threshold ? t('Free haircut ready') :
-            t('{count} of {target} confirmed visits', { count: number(available), target: number(chair.threshold) })}</small>
+  return <section className="customer-balances" aria-labelledby="saved-chairs-title">
+    <h2 id="saved-chairs-title">{t('My loyalty cards')}</h2>
+    <Feedback error>{error}</Feedback>
+    {chairs.length ? <ul className="balance-grid saved-chair-list">{chairs.map((chair) => {
+      const available = chair.availableCredits ?? 0;
+      const progress = chair.threshold ? Math.min(available / chair.threshold, 1) : 0;
+      const ready = chair.threshold != null && available >= chair.threshold;
+      return <li className="panel saved-chair" key={chair.chairId}>
+        <button type="button" className="saved-chair-summary" aria-haspopup="dialog" onClick={() => showProgress(chair.chairId)}>
+          <span className="saved-chair-identity">
+            <span className="chair-icon"><Armchair size={21} aria-hidden="true" /></span>
+            <span className="saved-chair-details"><strong><bdi>{chair.barberName}</bdi></strong><small><bdi>{chair.chairName}</bdi></small></span>
+          </span>
+          <span className={`card-progress${ready ? ' ready' : ''}`}>
+            <span className="card-progress-meter" aria-hidden="true"><span style={{ inlineSize: `${progress * 100}%` }} /></span>
+            <span>{t(chair.threshold == null ? 'Reward progress is unavailable.' : ready ? 'Free haircut ready' : '{count} of {target} confirmed visits',
+              { count: number(Math.min(available, chair.threshold ?? available)), target: number(chair.threshold ?? 0) })}</span>
+          </span>
           <span className="progress-action">{t('View progress')}</span>
-        </button>;
-      })}
-    </div> : <div className="panel empty-state">{t('Scan a chair QR code to start tracking progress.')}</div>}
+        </button>
+        <Button variant="secondary" className="saved-chair-booking" disabled={!chair.available} onClick={() => book(chair)}>
+          <CalendarDays size={17} aria-hidden="true" />{t(chair.available ? 'Book appointment' : 'Unavailable for booking')}
+        </Button>
+      </li>;
+    })}</ul> : <div className="panel empty-state">{t('Scan a chair QR code to save it for future bookings.')}</div>}
   </section>;
 }
 
@@ -280,23 +272,21 @@ export function Customer({ data, code, clearChairLink, call, refresh, notify }) 
       {code && <Button variant="secondary" onClick={() => setScanning(true)}><Camera size={17} />{t('Scan QR code')}</Button>}
     </div>
     {code ? <CheckIn key={code} code={code} chair={chair} chairError={chairError} data={data} call={call} refresh={refresh} notify={notify} clearChairLink={clearChairLink} /> :
-      <section className="panel checkin-panel reservation-start"><span className="metric-icon"><CalendarDays size={24} /></span>
-        <div className="checkin-copy"><h2>{t('Book your next visit')}</h2><p className="muted">{t('Choose a chair and your preferred time.')}</p></div>
+      <section className="booking-hero" aria-labelledby="booking-title">
+        <div><h2 id="booking-title">{t('Book your next visit')}</h2><p>{t('Choose a chair and your preferred time.')}</p></div>
         <div className="checkin-actions">
-          <Button className="reserve-action" onClick={() => setBooking({})}><CalendarDays size={18} />{t('Reserve a time')}</Button>
-          <Button variant="secondary" onClick={() => setScanning(true)}><Camera size={18} />{t('Scan QR code')}</Button>
+          <Button variant="hero-button" onClick={() => setBooking({})}><CalendarDays size={18} />{t('Reserve a time')}</Button>
+          <Button variant="hero-outline" onClick={() => setScanning(true)}><Camera size={18} />{t('Scan QR code')}</Button>
         </div>
       </section>}
     {scanning && <Suspense fallback={<p role="status">{t('Opening camera…')}</p>}><ChairScanner close={() => setScanning(false)} /></Suspense>}
     {booking && <ReservationDialog chair={booking.chair} close={() => setBooking(null)} call={call} refresh={refresh} notify={notify} />}
-    <SavedChairs chairs={savedChairs} error={scanIsSaved ? '' : saveError} book={(chair) => setBooking({ chair })} showProgress={setProgressId} />
-    <LoyaltyCards chairs={savedChairs} showProgress={setProgressId} />
+    <LoyaltyCards chairs={savedChairs} error={scanIsSaved ? '' : saveError} book={(chair) => setBooking({ chair })} showProgress={setProgressId} />
     {progressChair && <Modal title={<><bdi>{progressChair.barberName}</bdi> · <bdi>{progressChair.chairName}</bdi></>}
       close={() => setProgressId(null)} className="chair-progress-dialog">
-      {progressChair.threshold == null ? <p className="muted">{t('Reward progress is unavailable.')}</p> : <>
+      {progressChair.threshold == null ? <p className="muted">{t('Reward progress is unavailable.')}</p> :
         <ScratchCard key={progressChair.chairId} chair={progressChair} available={progressCredits} visits={data.visits} call={call} refresh={refresh} />
-        <p className="muted">{t('Visit credits are shared across chairs at this barber.')}</p>
-      </>}
+      }
     </Modal>}
     <Reservations entries={data.reservations} />
     <Activity visits={data.visits} />
@@ -366,7 +356,7 @@ export function Manager({ data, call, refresh, notify, showQr, showDiscounts }) 
   }
 
   return <>
-    <DiscountOffers offers={data.discounts} monthlyPrice={data.monthlyPriceHalalas} enabled={showDiscounts && !rewardChair} call={call} refresh={refresh} />
+    <DiscountOffers offers={data.discounts} monthlyPrice={data.monthlyPriceHalalas} enabled={showDiscounts && data.showOffers !== false && !rewardChair} call={call} refresh={refresh} />
     <div className="page-heading"><div><h1>{t('Visit requests')}</h1><p>{t('Confirm check-ins and free haircuts for your assigned chairs.')}</p></div>
       <Button variant="secondary" onClick={refreshQueue} disabled={refreshing || Boolean(busy)}><RefreshCw size={16} />{t(refreshing ? 'Refreshing…' : 'Refresh')}</Button></div>
     {suspendedChairs.length > 0 && <section className="renewal-alert" role="alert" aria-labelledby="renewal-title">
@@ -390,8 +380,10 @@ export function Manager({ data, call, refresh, notify, showQr, showDiscounts }) 
         {data.chairs.length > 1 && <label className="chair-select">{t('Assigned chair')}<select value={chair.id} onChange={(event) => { setSelectedId(event.target.value); setError(''); }}>
           {data.chairs.map((item) => <option key={item.id} value={item.id}>{item.barberName} · {item.name}</option>)}
         </select></label>}
-        <Button variant="secondary" onClick={() => setRewardChairId(chair.id)}><Gift size={17} />{t('Edit reward rule')}</Button>
-        {chair.code && <Button variant="secondary" onClick={() => showQr(chair.id)}><QrCode size={17} />{t('Show chair QR')}</Button>}
+        <div className="manager-chair-actions">
+          <Button variant="secondary" onClick={() => setRewardChairId(chair.id)}><Gift size={17} />{t('Edit reward rule')}</Button>
+          {chair.code && <Button onClick={() => showQr(chair.id)}><QrCode size={17} />{t('Show chair QR')}</Button>}
+        </div>
       </div>
       {rewardChair && <ChairRewardSettings key={`reward:${rewardChair.id}`} chair={rewardChair} close={() => setRewardChairId(null)} call={call} refresh={refresh} notify={notify} />}
       <section className="panel activity">

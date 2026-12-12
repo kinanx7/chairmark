@@ -1,6 +1,7 @@
 import React, { Fragment, useEffect, useRef, useState } from 'react';
 import { Armchair, BadgePercent, CalendarDays, Camera, Check, ChevronDown, ChevronRight, CirclePause, ClipboardCheck, ClipboardPaste, Copy, Download, ExternalLink, Gift, Pencil, Plus, Printer, QrCode, Scissors, Search, Store, Trash2, UserRound } from 'lucide-react';
 import { subscriptionCycleDays } from '../functions/subscription';
+import { maxImportedShops, maxShopAddressLength, parseShopImport } from '../functions/shop-import';
 import { DiscountEditor, DiscountRate } from './discounts';
 import { callableMessage, chairIsPaused, chairLink, formatDate, formatRiyals, normalizePhone } from './model';
 import { Brand, Button, Feedback, Modal, PhoneInput } from './ui';
@@ -136,13 +137,18 @@ function Directory({ barbers, threshold, monthlyPrice, open, full, call, refresh
             const status = barberStatus(shop.chairs, now);
             const show = expanded === shop.id;
             return <Fragment key={shop.id}>
-              <tr className={show ? 'expanded' : ''}>
+              <tr className={`directory-shop${show ? ' expanded' : ''}`}>
                 <th scope="row"><button type="button" className="shop-button" aria-expanded={show} onClick={() => setExpanded(show ? null : shop.id)}>
                   <span className={`shop-icon tint-${index % 3}`}><Scissors size={18} /></span>
-                  <span><strong><bdi>{shop.name}</bdi></strong>{shop.area && <small><bdi>{shop.area}</bdi></small>}</span>
+                  <span className="shop-name"><strong><bdi>{shop.name}</bdi></strong>{shop.area && <small><bdi>{shop.area}</bdi></small>}
+                    <span className="shop-mobile-meta">
+                      <span className="chair-count"><Armchair size={15} aria-hidden="true" />{number(shop.chairs.length)} <span className="sr-only">{t('Chairs')}</span></span>
+                      <span className={`status-pill ${status.className}`}><i />{t(status.label)}</span>
+                    </span>
+                  </span>
                 </button></th>
-                <td><span className="chair-count"><Armchair size={16} />{number(shop.chairs.length)}</span></td>
-                <td><span className={`status-pill ${status.className}`}><i />{t(status.label)}</span></td>
+                <td className="directory-desktop-meta"><span className="chair-count"><Armchair size={16} />{number(shop.chairs.length)}</span></td>
+                <td className="directory-desktop-meta"><span className={`status-pill ${status.className}`}><i />{t(status.label)}</span></td>
                 <td><button className="icon-button row-arrow" aria-label={t(show ? 'Hide chairs for {name}' : 'Show chairs for {name}', { name: shop.name })} aria-expanded={show} type="button" onClick={() => setExpanded(show ? null : shop.id)}>
                   {show ? <ChevronDown size={19} /> : <ChevronRight size={19} />}</button></td>
               </tr>
@@ -198,7 +204,7 @@ function LoyaltySettings({ data, call, refresh, notify }) {
   </section>;
 }
 
-export function Owner({ data, screen, setScreen, open, date, call, refresh, notify }) {
+export function Owner({ data, screen, setScreen, open, call, refresh, notify }) {
   const { t, number } = useI18n();
   const chairCount = data.barbers.reduce((total, barber) => total + barber.chairs.length, 0);
   const assigned = data.barbers.reduce((total, barber) => total + barber.chairs.filter((chair) => chair.managerPhone || chair.managerEmail).length, 0);
@@ -213,10 +219,10 @@ export function Owner({ data, screen, setScreen, open, date, call, refresh, noti
     <Directory barbers={data.barbers} threshold={data.threshold} monthlyPrice={data.monthlyPriceHalalas} open={open} full call={call} refresh={refresh} notify={notify} />
   </>;
   return <>
-    <div className="page-heading overview-heading"><div><h1>{t('Good to see you, {name}.', { name: data.name })}</h1><p>{t('Here’s what’s happening across your barber network.')}</p></div><span className="date overview-date"><CalendarDays size={16} /> {date}</span></div>
+    <div className="page-heading overview-heading"><div><h1>{t('Good to see you, {name}.', { name: data.name })}</h1><p>{t('Here’s what’s happening across your barber network.')}</p></div></div>
     <section className="hero" aria-label={t('Your barber network')}>
-      <div className="hero-content"><span className="hero-kicker"><span />{t('LOYALTY DASHBOARD')}</span>
-        <h2>{t('Your barber network,')}<br /><em>{t('in one place.')}</em></h2>
+      <div className="hero-content">
+        <h2>{t('Your barber network')}</h2>
         <p>{t('Manage chairs, review activity, and keep customers coming back.')}</p>
         <Button variant="hero-button" onClick={() => setScreen('barbers')}><Store size={17} />{t('Manage barbers')}</Button>
       </div>
@@ -314,18 +320,21 @@ export function ChairQrDialog({ shop, chair, close, notify, showLinkControls = f
 
 function ImportBarbershops({ close, call, refresh, notify }) {
   const { t, number } = useI18n();
+  const [input, setInput] = useState('');
+  const [area, setArea] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const { shops, invalidLine } = parseShopImport(input);
+  const inputError = invalidLine ? t('Check the name and location on line {line}.', { line: number(invalidLine) }) :
+    shops.length > maxImportedShops ? t('Enter up to 100 shops, one per row.') : '';
 
   async function submit(event) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const names = form.get('names').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-    if (!names.length || names.length > 100) { setError('Enter up to 100 barbershop names, one per line.'); return; }
+    if (!shops.length || inputError) return;
     setBusy(true);
     setError('');
     try {
-      const { added, skipped } = await call('importBarbershops', { names, area: form.get('area').trim() });
+      const { added, skipped } = await call('importBarbershops', { shops, area: area.trim() });
       close();
       notify(t('Added {added}. Skipped {skipped} existing names.', { added: number(added), skipped: number(skipped) }));
       await refresh().catch(() => notify('Saved. Refresh the page to see the update.'));
@@ -333,13 +342,23 @@ function ImportBarbershops({ close, call, refresh, notify }) {
     finally { setBusy(false); }
   }
 
-  return <Modal title={t('Paste shop names')} explicitDismiss close={() => { if (!busy) close(); }}>
-    <p className="muted">{t('Paste up to 100 names from a list you have permission to reuse. Enter one name per line.')}</p>
+  return <Modal title={t('Paste shop names')} className="shop-import-dialog" explicitDismiss close={() => { if (!busy) close(); }}>
+    <p className="muted">{t('Paste a two-column table with the shop name first and its location second. Plain names also work, one per line.')}</p>
     <form className="stack-form" onSubmit={submit}>
-      <label>{t('Barbershop names')}<textarea name="names" rows={7} dir="auto" maxLength={8100} required autoFocus disabled={busy} /></label>
-      <label>{t('Area (optional)')}<input name="area" maxLength={80} dir="auto" disabled={busy} /></label>
-      <Feedback error>{error}</Feedback>
-      <div className="modal-actions"><Button type="submit" disabled={busy}>{t(busy ? 'Saving…' : 'Import barbershops')}</Button></div>
+      <label>{t('Shop names and locations')}<textarea className="shop-import-input" rows={6} dir="ltr" wrap="off"
+        maxLength={40000} required autoFocus disabled={busy} value={input}
+        onChange={(event) => { setInput(event.target.value); setError(''); }} /></label>
+      <label>{t('Location for rows without one')}<input maxLength={maxShopAddressLength} dir="auto" disabled={busy} value={area}
+        onChange={(event) => { setArea(event.target.value); setError(''); }} /></label>
+      {shops.length > 0 && !inputError && <section className="shop-import-preview" aria-label={t('Import preview')}>
+        <h3>{t('Import preview')}</h3>
+        <ul>{shops.map((shop, index) => <li key={index}>
+          <strong><bdi>{shop.name}</bdi></strong>
+          {(shop.area || area.trim()) && <small><bdi>{shop.area || area.trim()}</bdi></small>}
+        </li>)}</ul>
+      </section>}
+      <Feedback error>{inputError || error}</Feedback>
+      <div className="modal-actions"><Button type="submit" disabled={busy || !shops.length || Boolean(inputError)}>{t(busy ? 'Saving…' : 'Import barbershops')}</Button></div>
     </form>
   </Modal>;
 }
