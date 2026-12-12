@@ -155,9 +155,10 @@ function RateChair({ code, visitId, prompt, call, close, notify }) {
     setBusy(true);
     setError('');
     try {
-      const { rated } = await call('rateBarbershop', { code, visitId, deviceId: prompt.deviceId, score });
+      const { rated, pending } = await call('rateBarbershop', { code, visitId, deviceId: prompt.deviceId, score });
       close();
-      notify(rated ? 'Thanks for your rating.' : 'This barbershop has already been rated.');
+      notify(!rated ? 'This barbershop has already been rated.' :
+        pending ? 'Rating saved. It will appear when your check-in is accepted.' : 'Thanks for your rating.');
     } catch (cause) {
       setError(ratingsError(cause));
     } finally { setBusy(false); }

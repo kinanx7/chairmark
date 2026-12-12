@@ -169,6 +169,7 @@ function App() {
 
   const activeRole = data.role;
   const owner = activeRole === 'owner';
+  const compactWorkspace = owner || activeRole === 'manager';
   const menu = owner ? navigation : activeRole === 'manager' ? managerNavigation : activeRole === 'applicant' ? pendingManagerNavigation : customerNavigation;
   const openReports = data.openCheckInReports ?? 0;
   const reportBadge = openReports >= 100 ? `${number(99)}+` : number(openReports);
@@ -183,11 +184,11 @@ function App() {
 
   return renderPage(<div className="shell">
     <a className="skip" href="#main">{t('Skip to content')}</a>
-    <aside className={`sidebar${owner ? ' owner-sidebar' : ''}`}>
-      <div className="sidebar-brand"><Brand /></div>
+    <aside className={`sidebar ${compactWorkspace ? 'workspace-sidebar' : 'visitor-sidebar'}`}>
+      <button className="sidebar-brand" type="button" aria-label="ChairMarks" onClick={() => navigate('overview')}><Brand /></button>
       <div className="nav-area">
         <p className="nav-label">{t('WORKSPACE')}</p>
-        {owner && <label className="chair-select mobile-workspace-selector">
+        {compactWorkspace && <label className="chair-select mobile-workspace-selector">
           <span className="sr-only">{t('Workspace')}</span>
           <select value={section} onChange={(event) => navigate(event.target.value)}>
             {Object.entries(menu).map(([key, item]) => <option key={key} value={key}>{t(item.label)}{key === 'reports' && openReports > 0 ? ` (${reportBadge})` : ''}</option>)}

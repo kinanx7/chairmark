@@ -1,11 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { Scissors, X } from 'lucide-react';
 import { useI18n } from './i18n';
 import { callableMessage } from './model';
 
 export function Brand() {
   const { t } = useI18n();
-  return <div className="brand"><span className="brand-mark"><Scissors size={23} strokeWidth={2.25} /></span><span><bdi>ChairMarks<span className="brand-period">.</span></bdi><small>{t('BARBER LOYALTY')}</small></span></div>;
+  return <span className="brand"><span className="brand-mark"><Scissors size={23} strokeWidth={2.25} /></span><span><bdi>ChairMarks<span className="brand-period">.</span></bdi><small>{t('BARBER LOYALTY')}</small></span></span>;
 }
 
 export function Button({ children, variant = 'primary', type = 'button', className = '', ...props }) {
@@ -19,12 +19,18 @@ export function PhoneInput({ inputRef, ...props }) {
 export function Modal({ title, children, close, className = '', explicitDismiss = false }) {
   const { t } = useI18n();
   const ref = useRef(null);
+  const startedOnBackdrop = useRef(false);
+  const titleId = useId();
   useEffect(() => { ref.current.showModal(); }, []);
-  return <dialog ref={ref} className={`modal ${className}`} aria-labelledby="modal-title"
+  return <dialog ref={ref} className={`modal ${className}`} aria-labelledby={titleId}
     onCancel={(event) => { event.preventDefault(); if (!explicitDismiss) close(); }}
-    onClick={(event) => { if (!explicitDismiss && event.target === ref.current) close(); }}>
+    onPointerDown={(event) => { startedOnBackdrop.current = event.target === ref.current; }}
+    onClick={(event) => {
+      if (!explicitDismiss && startedOnBackdrop.current && event.target === ref.current) close();
+      startedOnBackdrop.current = false;
+    }}>
     <div className="modal-body">
-      <div className="modal-heading"><h2 id="modal-title">{title}</h2><button type="button" className="icon-button" aria-label={t('Close dialog')} onClick={close}><X size={20} /></button></div>
+      <div className="modal-heading"><h2 id={titleId}>{title}</h2><button type="button" className="icon-button" aria-label={t('Close dialog')} onClick={close}><X size={20} /></button></div>
       {children}
     </div>
   </dialog>;

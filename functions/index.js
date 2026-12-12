@@ -15,6 +15,7 @@ const callable = (handler) => onCall({ region: 'europe-west1', maxInstances: 10 
   if (request.auth && await read(`accountDeletions/${request.auth.uid}`)) {
     throw new HttpsError('unauthenticated', 'This account was deleted. Sign up again to continue.', { reason: 'account-deleted' });
   }
+  if (request.auth && isOwner(request.auth)) await verifyOwnerSession(request.auth);
   return handler(request);
 });
 
@@ -49,6 +50,19 @@ function isOwner(auth) {
 
 function requiredOwner(request) {
   if (!isOwner(requiredAuth(request))) throw new HttpsError('permission-denied', 'This action requires the owner account.');
+}
+
+async function verifyOwnerSession(auth) {
+  let user;
+  try { user = await getAuth(app).getUser(auth.uid); }
+  catch (error) {
+    if (error.code !== 'auth/user-not-found') throw error;
+  }
+  const validAfter = Math.floor(Date.parse(user?.tokensValidAfterTime) / 1000);
+  if (!user?.emailVerified || user.disabled || user.email?.toLowerCase() !== auth.token.email.toLowerCase() ||
+    (Number.isFinite(validAfter) && !(auth.token.auth_time >= validAfter))) {
+    throw new HttpsError('unauthenticated', 'Your owner session has expired. Sign out and sign in again.');
+  }
 }
 
 function validPhone(phone) {
@@ -596,6 +610,7 @@ export const payChairSubscription = callable(async (request) => {
   const barberId = id(request.data?.barberId);
   const chairId = id(request.data?.chairId);
   const days = request.data?.days ?? subscriptionCycleDays;
+  const requestId = request.data?.requestId == null ? null : id(request.data.requestId);
   const paidAt = Date.now();
   const maxDays = Math.floor((8_640_000_000_000_000 - paidAt) / 86_400_000);
   if (!Number.isSafeInteger(days) || days < 1 || days > maxDays) {
@@ -605,6 +620,11 @@ export const payChairSubscription = callable(async (request) => {
   return transactShop(barberId, (state) => {
     requireActiveShop(state);
     const chair = requireActiveChair(state.chairs?.[chairId]);
+    const previous = requestId && state.paymentReceipts?.[chairId]?.[requestId];
+    if (previous) {
+      if (previous.days !== days) throw new HttpsError('invalid-argument', 'This link or request is invalid.');
+      return { paidUntil: previous.paidUntil, amountHalalas: previous.amountHalalas ?? null, discountPercent: previous.discountPercent };
+    }
     chair.paidUntil = paidAt + days * 86_400_000;
     delete chair.suspendedAt;
     delete chair.trialUntil;
@@ -612,6 +632,10 @@ export const payChairSubscription = callable(async (request) => {
     const amountHalalas = subscriptionCharge(baseMonthlyHalalas, discountPercent, days);
     chair.lastPayment = { recordedAt: paidAt, days, discountPercent,
       ...(baseMonthlyHalalas != null && { baseMonthlyHalalas, amountHalalas }) };
+    if (requestId) {
+      const receipts = state.paymentReceipts ??= {};
+      (receipts[chairId] ??= {})[requestId] = { ...chair.lastPayment, paidUntil: chair.paidUntil };
+    }
     return { paidUntil: chair.paidUntil, amountHalalas, discountPercent };
   });
 });
@@ -665,6 +689,7 @@ function finishVisit(state, id, visit, status, time) {
   if (pending?.[visit.chairId] === id) delete pending[visit.chairId];
   const counts = state.counts ??= {};
   counts.pending = Math.max(0, (counts.pending ?? 0) - 1);
+  settlePendingRating(state, visit.customerId, id, status);
 }
 
 function declineDeletedRequests(state, time) {
@@ -686,6 +711,7 @@ export const deleteChair = callable(async (request) => {
 
     // Commit the chair, its activity, and all lookup removals together. Loyalty credits belong to the barber.
     delete shop.chairs[chairId];
+    if (shop.paymentReceipts) delete shop.paymentReceipts[chairId];
     const counts = shop.counts ??= {};
     for (const [visitId, visit] of Object.entries(shop.visits ?? {})) {
       if (visit.chairId !== chairId) continue;
@@ -693,6 +719,7 @@ export const deleteChair = callable(async (request) => {
       if (visit.status === 'approved' && visit.kind !== 'reward') {
         counts.approved = Math.max(0, (counts.approved ?? 0) - 1);
       }
+      settlePendingRating(shop, visit.customerId, visitId, 'declined');
       delete shop.visits[visitId];
     }
     for (const [reservationId, reservation] of Object.entries(shop.reservations ?? {})) {
@@ -891,7 +918,7 @@ function recordCheckInApproval(database, shop, barberId, visit, managerId, manag
   const managerDays = database.managerCheckIns ??= {};
   const previous = managerDays[managerId];
   if (history.day === day || (previous?.day === day && previous.customers?.[customerId])) {
-    throw new HttpsError('failed-precondition', 'This customer already has an accepted check-in today. You can accept another on the next Saudi calendar day.');
+    throw new HttpsError('failed-precondition', 'This customer already has an accepted check-in today. You can accept another on the next day.');
   }
   const managerDay = previous?.day === day ? previous : { day };
   (managerDay.customers ??= {})[customerId] = true;
@@ -948,8 +975,27 @@ function ratingDeviceKey(barberId, deviceId) {
 }
 
 function requireRatingCheckIn(visit, uid, chairId) {
-  if (visit?.customerId !== uid || visit.kind !== 'visit' || visit.chairId !== chairId) {
+  if (visit?.customerId !== uid || visit.kind !== 'visit' || visit.chairId !== chairId || !['pending', 'approved'].includes(visit.status)) {
     throw new HttpsError('failed-precondition', 'Submit a check-in at this chair before rating.');
+  }
+}
+
+function addPublishedRating(shop, score) {
+  const summary = shop.ratingSummary ??= { total: 0, count: 0 };
+  summary.total += score;
+  summary.count++;
+}
+
+function settlePendingRating(shop, uid, visitId, status) {
+  const rating = shop.ratings?.[uid];
+  if (!rating || rating.pendingVisitId !== visitId) return;
+  if (status === 'approved') {
+    addPublishedRating(shop, rating.score);
+    delete rating.pendingVisitId;
+    delete rating.deviceKey;
+  } else {
+    if (shop.ratingDevices) delete shop.ratingDevices[rating.deviceKey];
+    delete shop.ratings[uid];
   }
 }
 
@@ -991,16 +1037,16 @@ export const rateBarbershop = callable(async (request) => {
     }
     requireActiveShop(shop);
     requireActiveChair(shop.chairs?.[pointer.chairId]);
-    requireRatingCheckIn(shop.visits?.[visitId], uid, pointer.chairId);
+    const visit = shop.visits?.[visitId];
+    requireRatingCheckIn(visit, uid, pointer.chairId);
     const ratings = shop.ratings ??= {};
     const devices = shop.ratingDevices ??= {};
     if (ratings[uid]?.score || devices[deviceKey]) return { rated: false };
-    const summary = shop.ratingSummary ??= { total: 0, count: 0 };
-    summary.total += score;
-    summary.count++;
-    ratings[uid] = { score, ratedAt, chairId: pointer.chairId };
+    const pending = visit.status === 'pending';
+    if (!pending) addPublishedRating(shop, score);
+    ratings[uid] = { score, ratedAt, chairId: pointer.chairId, ...(pending && { pendingVisitId: visitId, deviceKey }) };
     devices[deviceKey] = true;
-    return { rated: true };
+    return { rated: true, pending };
   });
 });
 
@@ -1748,9 +1794,10 @@ function eraseCustomerData(database, uid, now) {
       }
     }
     if (shop.ratingPrompts) delete shop.ratingPrompts[uid];
-    const score = shop.ratings?.[uid]?.score;
-    if (score && shop.ratingSummary) {
-      shop.ratingSummary.total -= score;
+    const rating = shop.ratings?.[uid];
+    if (rating?.pendingVisitId) settlePendingRating(shop, uid, rating.pendingVisitId, 'declined');
+    else if (rating?.score && shop.ratingSummary) {
+      shop.ratingSummary.total -= rating.score;
       shop.ratingSummary.count--;
     }
     if (shop.ratings) delete shop.ratings[uid];

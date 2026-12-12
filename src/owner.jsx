@@ -1,4 +1,4 @@
-import React, { Fragment, useEffect, useState } from 'react';
+import React, { Fragment, useEffect, useRef, useState } from 'react';
 import { Armchair, BadgePercent, CalendarDays, Camera, Check, ChevronDown, ChevronRight, CirclePause, ClipboardCheck, ClipboardPaste, Copy, Download, ExternalLink, Gift, Pencil, Plus, Printer, QrCode, Scissors, Search, Store, Trash2, UserRound } from 'lucide-react';
 import { subscriptionCycleDays } from '../functions/subscription';
 import { DiscountEditor, DiscountRate } from './discounts';
@@ -44,6 +44,7 @@ function ChairRow({ shop, chair, now, monthlyPrice, open, call, refresh, notify 
   const { t, number, locale } = useI18n();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const payment = useRef(null);
   const daysLeft = Math.max(0, Math.ceil(((chair.paidUntil ?? 0) - now) / 86_400_000));
   const suspended = chairIsPaused(chair, now);
   const paid = daysLeft > 0 && !suspended;
@@ -53,7 +54,9 @@ function ChairRow({ shop, chair, now, monthlyPrice, open, call, refresh, notify 
     setBusy(true);
     setError('');
     try {
-      await call('payChairSubscription', { barberId: shop.id, chairId: chair.id });
+      payment.current ??= crypto.randomUUID();
+      await call('payChairSubscription', { barberId: shop.id, chairId: chair.id, requestId: payment.current });
+      payment.current = null;
       notify('Chair subscription renewed for 30 days.');
       try { await refresh(); } catch { notify('Saved. Refresh the page to see the update.'); }
     } catch (cause) { setError(cause.message); }
@@ -346,6 +349,7 @@ export function OwnerDialog({ dialog, monthlyPrice, close, call, refresh, notify
   const [renewalDays, setRenewalDays] = useState(subscriptionCycleDays);
   const [editingDiscount, setEditingDiscount] = useState(false);
   const [updatedChair, setUpdatedChair] = useState(null);
+  const payment = useRef(null);
   const [managerMethod, setManagerMethod] = useState(chair?.managerEmail ? 'email' : 'phone');
   const adding = type === 'barber';
   const paying = type === 'subscription';
@@ -369,7 +373,9 @@ export function OwnerDialog({ dialog, monthlyPrice, close, call, refresh, notify
         await call('startChairTrial', { barberId: shop.id, chairId: chair.id, days: Number(form.get('days')) });
         message = 'Free trial applied.';
       } else if (paying) {
-        await call('payChairSubscription', { barberId: shop.id, chairId: chair.id, days: Number(form.get('days')) });
+        const days = Number(form.get('days'));
+        if (payment.current?.days !== days) payment.current = { days, requestId: crypto.randomUUID() };
+        await call('payChairSubscription', { barberId: shop.id, chairId: chair.id, ...payment.current });
         message = 'Chair subscription renewed.';
       } else if (suspending) {
         await call('suspendChair', { barberId: shop.id, chairId: chair.id });
