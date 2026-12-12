@@ -5,7 +5,7 @@ import {
 } from 'firebase/auth';
 import { Eye, EyeOff, Mail, QrCode, Smartphone } from 'lucide-react';
 import { auth } from './firebase';
-import { BarberApplicationFields, barberApplicationFields } from './barber-requests';
+import { BarberApplicationFields, BarberTermsConsent, barberApplicationFields } from './barber-requests';
 import { clearBarberDraft, rememberBarberDraft, submitBarberDraft } from './barber-draft';
 import { HomeScreenButton } from './home-screen';
 import { isUnavailableChairLink, normalizeDigits, normalizePhone } from './model';
@@ -46,9 +46,9 @@ function continueUrl() {
   return url.href;
 }
 
-function AuthLayout({ children }) {
+function AuthLayout({ children, barber = false }) {
   return <main className="auth-layout">
-    <section className="auth-panel">
+    <section className={`auth-panel${barber ? ' barber-auth-panel' : ''}`}>
       <div className="auth-top"><Brand /><div className="top-actions"><HomeScreenButton /><ThemeButton /><LanguageSelect /></div></div>
       <div className="auth-box">{children}</div>
     </section>
@@ -210,7 +210,7 @@ export function AuthPage({ scanCode, clearChairLink, call, reportVerification })
   const button = emailMode ? (resetting ? 'Send reset link' : signingUp ? 'Create account' : 'Sign in') :
     confirmation ? 'Verify code' : 'Send SMS code';
 
-  return <AuthLayout>
+  return <AuthLayout barber={barberSignup && !confirmation}>
     {chair && <p className="scan-tag"><QrCode size={18} /> <bdi>{chair.barberName}</bdi> · <bdi>{chair.chairName}</bdi></p>}
     {chair?.suspended && <Feedback error>Check-ins are paused at this chair.</Feedback>}
     <span className="metric-icon auth-icon">{emailMode ? <Mail size={23} /> : <Smartphone size={23} />}</span>
@@ -226,7 +226,7 @@ export function AuthPage({ scanCode, clearChairLink, call, reportVerification })
         'Enter your Saudi mobile number to verify your barber account.' :
       'Enter your Saudi mobile number to get a sign-in code by SMS.', { number: verifiedNumber })}</p>}
     <form key={mode} className="stack-form" onSubmit={submit}>
-      {barberSignup && !confirmation && <BarberApplicationFields />}
+      {barberSignup && !confirmation && <BarberApplicationFields call={call} />}
       {emailMode ? <>
         <label>{t('Email address')}<input type="email" dir="ltr" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" required /></label>
         {!resetting && <PasswordField autoComplete={signingUp ? 'new-password' : 'current-password'} />}
@@ -237,6 +237,7 @@ export function AuthPage({ scanCode, clearChairLink, call, reportVerification })
       </> : confirmation ? <label>{t('Verification code')}<input name="code" dir="ltr" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9٠-٩۰-۹০-৯०-९]{6}" maxLength={6} placeholder="123456" required autoFocus /></label> :
         <label>{t('Mobile number')}<PhoneInput value={phone} onChange={(event) => setPhone(event.target.value)} required /></label>}
       {!emailMode && !confirmation && <small className="muted">{t('Google receives your phone number to send the code and help prevent abuse.')}</small>}
+      {barberSignup && !confirmation && <BarberTermsConsent />}
       <Feedback error>{error}</Feedback><Feedback>{notice}</Feedback>
       <Button type="submit" disabled={busy}>{t(busy ? 'Please wait…' : button)}</Button>
     </form>

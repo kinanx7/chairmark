@@ -1,0 +1,191 @@
+import React, { useEffect, useState } from 'react';
+import { CalendarDays, Eye, EyeOff, Search, Star, Store, Trash2 } from 'lucide-react';
+import { useI18n } from './i18n';
+import { callableMessage } from './model';
+import { ReservationDialog } from './reservations';
+import { Button, ConfirmAction, Feedback, Modal } from './ui';
+
+const stars = [1, 2, 3, 4, 5];
+
+function ratingsError(cause) {
+  if (cause.code === 'functions/unavailable' || (cause.code === 'functions/internal' && /^internal(?: \[\d+\])*$/i.test(cause.message))) {
+    return 'The ratings service is unavailable. Please try again.';
+  }
+  return callableMessage(cause);
+}
+
+function ShopStars({ average, count }) {
+  const { t, locale, number } = useI18n();
+  const score = average == null ? null : new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(average);
+  return <div className="shop-rating">
+    <span className="shop-stars" aria-hidden="true">
+      <span>{stars.map((i) => <Star key={i} size={17} />)}</span>
+      <span className="shop-stars-filled" style={{ clipPath: `inset(0 ${100 - 20 * (average ?? 0)}% 0 0)` }}>
+        {stars.map((i) => <Star key={i} size={17} fill="currentColor" />)}
+      </span>
+    </span>
+    {count > 0 ? <><strong>{t('{score} out of 5', { score })}</strong>
+      <small>{t(count === 1 ? '{count} rating' : '{count} ratings', { count: number(count) })}</small>
+    </> : <small>{t('No ratings yet')}</small>}
+  </div>;
+}
+
+export function ShopRatings({ call, refresh, notify, canBook, owner }) {
+  const { t } = useI18n();
+  const [input, setInput] = useState('');
+  const [page, setPage] = useState(null);
+  const [error, setError] = useState('');
+  const [more, setMore] = useState(false);
+  const [selected, setSelected] = useState(null);
+  const [visibility, setVisibility] = useState('visible');
+  const [version, setVersion] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(null);
+  const query = input.trim();
+
+  useEffect(() => {
+    let active = true;
+    const timer = setTimeout(() => {
+      call('searchBarbershops', { query, visibility }).then((result) => {
+        if (active) { setPage({ ...result, query, visibility }); setError(''); }
+      }).catch((cause) => { if (active) setError(ratingsError(cause)); });
+    }, query ? 250 : 0);
+    return () => { active = false; clearTimeout(timer); };
+  }, [call, query, version, visibility]);
+
+  async function loadMore() {
+    setMore(true);
+    try {
+      const result = await call('searchBarbershops', { query, visibility, offset: page.next });
+      setPage((current) => current === page ? { ...result, query, visibility, shops: [...page.shops, ...result.shops] } : current);
+      setError('');
+    } catch (cause) { setError(ratingsError(cause)); }
+    finally { setMore(false); }
+  }
+
+  async function updateListing(shop, next) {
+    setSaving(true);
+    try {
+      await call('setBarbershopRatingVisibility', { barberId: shop.id, visibility: next });
+      setPage((current) => current && current.visibility !== next ?
+        { ...current, shops: current.shops.filter((entry) => entry.id !== shop.id), next: null } : current);
+      setVersion((current) => current + 1);
+      notify(next === 'hidden' ? 'Barbershop hidden from ratings.' : next === 'visible' ? 'Barbershop visible in ratings.' : 'Ratings listing deleted.');
+    } finally { setSaving(false); }
+  }
+
+  const visible = page?.query === query && page.visibility === visibility ? page : null;
+  return <>
+    <div className="page-heading"><div><h1>{t('Barbershop ratings')}</h1>
+      <p>{t(canBook ? 'Find a shop, compare customer ratings, and request a reservation.' : 'Browse ratings from confirmed ChairMarks visits.')}</p>
+    </div></div>
+    <div className="ratings-controls">
+      <label className="search rating-search"><Search aria-hidden="true" size={18} />
+        <span className="sr-only">{t('Search by shop name or area')}</span>
+        <input type="search" maxLength={100} dir="auto" placeholder={t('Search by shop name or area')} value={input}
+          onChange={(event) => { setInput(event.target.value); setError(''); }} />
+      </label>
+      {owner && <div className="ratings-filter" role="group" aria-label={t('Ratings listing visibility')}>
+        <Button variant="secondary" aria-pressed={visibility === 'visible'} onClick={() => setVisibility('visible')}>
+          <Eye size={16} aria-hidden="true" />{t('Visible')}
+        </Button>
+        <Button variant="secondary" aria-pressed={visibility === 'hidden'} onClick={() => setVisibility('hidden')}>
+          <EyeOff size={16} aria-hidden="true" />{t('Hidden')}
+        </Button>
+      </div>}
+    </div>
+    <Feedback error>{error}</Feedback>
+    {error && <Button variant="secondary" onClick={() => { setError(''); setVersion((current) => current + 1); }}>
+      {t('Retry')}
+    </Button>}
+    {visible?.shops.length ? <ul className="shop-rating-grid">{visible.shops.map((shop) => <li className="panel shop-rating-card" key={shop.id}>
+      <div className="shop-rating-title"><span className="metric-icon"><Store size={20} aria-hidden="true" /></span>
+        <div><h2><bdi>{shop.name}</bdi></h2>{shop.area && <p className="muted"><bdi>{shop.area}</bdi></p>}</div>
+      </div>
+      <ShopStars average={shop.average} count={shop.count} />
+      {canBook && <Button variant="secondary" onClick={() => setSelected(shop)}><CalendarDays size={17} aria-hidden="true" />{t('Choose barbershop')}</Button>}
+      {owner && <div className="ratings-card-actions">
+        <Button variant="secondary" disabled={saving} onClick={() => {
+          setError('');
+          updateListing(shop, visibility === 'visible' ? 'hidden' : 'visible').catch((cause) => setError(ratingsError(cause)));
+        }}>
+          {visibility === 'visible' ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+          {t(visibility === 'visible' ? 'Hide from ratings' : 'Show in ratings')}
+        </Button>
+        <Button variant="danger-quiet" disabled={saving} onClick={() => setDeleting(shop)}>
+          <Trash2 size={16} aria-hidden="true" />{t('Delete listing')}
+        </Button>
+      </div>}
+    </li>)}</ul> : !error && <p className="empty-state" role="status">{t(visible ? 'No barbershops found.' : 'Finding barbershops…')}</p>}
+    {visible?.next != null && <Button variant="secondary" onClick={loadMore} disabled={more}>{t(more ? 'Please wait…' : 'Load more barbershops')}</Button>}
+    {selected && <ReservationDialog shop={selected} close={() => setSelected(null)} call={call} refresh={refresh} notify={notify} />}
+    {deleting && <ConfirmAction title="Delete listing" action="Delete listing" close={() => setDeleting(null)}
+      message="Permanently remove this barbershop from the ratings directory?" confirm={async () => {
+        await updateListing(deleting, 'removed');
+        setDeleting(null);
+      }}><p><strong><bdi>{deleting.name}</bdi></strong></p></ConfirmAction>}
+  </>;
+}
+
+function RateVisit({ prompt, call, done, refresh }) {
+  const { t, number } = useI18n();
+  const [score, setScore] = useState(prompt.score ?? 0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function save(value) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await call('rateBarbershop', { barberId: prompt.barberId, visitId: prompt.visitId, score: value });
+      done(prompt.visitId, value !== null);
+      refresh().catch(() => {});
+    } catch (cause) {
+      setError(callableMessage(cause));
+      if (cause.code === 'functions/failed-precondition' || cause.code === 'functions/not-found') refresh().catch(() => {});
+    } finally { setBusy(false); }
+  }
+
+  return <Modal title={t('Rate your barbershop')} close={() => save(null)} className="rating-dialog">
+    <div className="rating-invite">
+      <span className="metric-icon"><Star size={25} aria-hidden="true" /></span>
+      <strong><bdi>{prompt.barberName}</bdi></strong>
+      <p className="muted">{t('Your visit is confirmed. How was your experience?')}</p>
+    </div>
+    <form className="stack-form" onSubmit={(event) => { event.preventDefault(); save(score); }}>
+      <fieldset className="rating-picker" disabled={busy}><legend className="sr-only">{t('Choose a star rating')}</legend>
+        {stars.map((i) => <label key={i}>
+          <input className="sr-only" type="radio" name="rating" value={i} checked={score === i} onChange={() => setScore(i)} required />
+          <span><Star size={26} fill={i <= score ? 'currentColor' : 'none'} aria-hidden="true" /></span>
+          <small className="sr-only">{t(i === 1 ? '{count} star' : '{count} stars', { count: number(i) })}</small>
+        </label>)}
+      </fieldset>
+      <Feedback error>{error}</Feedback>
+      <div className="modal-actions">
+        <Button variant="secondary" onClick={() => save(null)} disabled={busy}>{t('Skip rating')}</Button>
+        <Button type="submit" disabled={!score || busy}>{t(busy ? 'Saving…' : 'Submit rating')}</Button>
+      </div>
+    </form>
+  </Modal>;
+}
+
+export function RatingPrompts({ prompts, call, refresh, notify }) {
+  const [handled, setHandled] = useState([]);
+  const [blocked, setBlocked] = useState(true);
+
+  useEffect(() => {
+    function update() { setBlocked(Boolean(document.querySelector('dialog[open]:not(.rating-dialog)'))); }
+    const observer = new MutationObserver(update);
+    observer.observe(document.getElementById('root'), { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] });
+    update();
+    return () => observer.disconnect();
+  }, []);
+
+  const prompt = prompts?.find((item) => !handled.includes(item.visitId));
+  if (!prompt || blocked) return null;
+  return <RateVisit key={prompt.visitId} prompt={prompt} call={call} refresh={refresh} done={(id, rated) => {
+    setHandled((current) => [...current, id]);
+    if (rated) notify('Thanks for your rating.');
+  }} />;
+}

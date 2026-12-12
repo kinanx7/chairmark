@@ -21,7 +21,7 @@ export function ReservationTimes({ reservation }) {
   </>;
 }
 
-export function ReservationDialog({ chair, reservation, code, close, call, refresh, notify }) {
+export function ReservationDialog({ chair, shop, reservation, code, close, call, refresh, notify }) {
   const { t, locale } = useI18n();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -34,10 +34,10 @@ export function ReservationDialog({ chair, reservation, code, close, call, refre
   useEffect(() => {
     if (chair) return undefined;
     let active = true;
-    call('getBookableChairs').then((result) => { if (active) setOptions(result); })
+    call('getBookableChairs', shop ? { barberId: shop.id } : undefined).then((result) => { if (active) setOptions(result); })
       .catch((cause) => { if (active) setError(callableMessage(cause)); });
     return () => { active = false; };
-  }, [chair, call]);
+  }, [chair, call, shop]);
 
   async function submit(event) {
     event.preventDefault();
@@ -64,6 +64,7 @@ export function ReservationDialog({ chair, reservation, code, close, call, refre
 
   return <Modal title={t(reservation ? 'Accept reservation' : 'Request a reservation')} close={() => { if (!busy) close(); }}>
     {chair && <p><bdi>{chair.barberName}</bdi> · <bdi>{chair.chairName ?? chair.name}</bdi></p>}
+    {shop && <p><bdi>{shop.name}</bdi></p>}
     {reservation && <p className="muted">{t('Requested {time}', { time: formatDate(reservation.requestedAt, locale) })}</p>}
     {!selected ? <><Feedback error>{error}</Feedback>{!error && <p className="muted">{t(options ? 'No chairs are accepting reservations.' : 'Finding available chairs…')}</p>}</> :
     <form className="stack-form" onSubmit={submit}>

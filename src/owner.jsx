@@ -1,6 +1,8 @@
 import React, { Fragment, useEffect, useState } from 'react';
-import { Armchair, CalendarDays, Camera, Check, ChevronDown, ChevronRight, CirclePause, ClipboardCheck, Copy, Download, ExternalLink, Gift, Pencil, Plus, Printer, QrCode, Scissors, Search, Store, Trash2, UserRound } from 'lucide-react';
-import { chairIsPaused, chairLink, formatDate, normalizePhone } from './model';
+import { Armchair, BadgePercent, CalendarDays, Camera, Check, ChevronDown, ChevronRight, CirclePause, ClipboardCheck, ClipboardPaste, Copy, Download, ExternalLink, Gift, Pencil, Plus, Printer, QrCode, Scissors, Search, Store, Trash2, UserRound } from 'lucide-react';
+import { subscriptionCycleDays } from '../functions/subscription';
+import { DiscountEditor, DiscountRate } from './discounts';
+import { callableMessage, chairIsPaused, chairLink, formatDate, formatRiyals, normalizePhone } from './model';
 import { Brand, Button, Feedback, Modal, PhoneInput } from './ui';
 import { useI18n } from './i18n';
 
@@ -38,7 +40,7 @@ function LoyaltyCard({ threshold, onEdit }) {
   </aside>;
 }
 
-function ChairRow({ shop, chair, now, open, call, refresh, notify }) {
+function ChairRow({ shop, chair, now, monthlyPrice, open, call, refresh, notify }) {
   const { t, number, locale } = useI18n();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -72,6 +74,7 @@ function ChairRow({ shop, chair, now, open, call, refresh, notify }) {
     </div>
     <div className="chair-row-actions">
       <div className="chair-buttons">
+        <DiscountRate monthlyPrice={monthlyPrice} percent={chair.subscriptionDiscount?.percent} />
         <Button variant={paid ? 'paid' : onTrial ? 'secondary' : 'danger'} disabled={busy} title={payLabel} onClick={markPaid}>
           {paid ? <Check size={16} /> : <CalendarDays size={16} />}{t(busy ? 'Saving…' : paid ? 'Paid' : onTrial ? 'Mark paid' : 'Awaiting payment')}
         </Button>
@@ -93,11 +96,14 @@ function ChairRow({ shop, chair, now, open, call, refresh, notify }) {
         <Button variant="danger-quiet" onClick={() => open({ type: 'delete-chair', shop, chair })}><Trash2 size={16} />{t('Delete chair')}</Button>
       </div>
     </div>
+    {chair.lastPayment?.amountHalalas != null && <small className="muted">
+      {t('Last payment recorded: {amount}', { amount: formatRiyals(chair.lastPayment.amountHalalas, locale) })}
+    </small>}
     <Feedback error>{error}</Feedback>
   </div>;
 }
 
-function Directory({ barbers, threshold, open, full, call, refresh, notify }) {
+function Directory({ barbers, threshold, monthlyPrice, open, full, call, refresh, notify }) {
   const { t, number } = useI18n();
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState(null);
@@ -142,7 +148,7 @@ function Directory({ barbers, threshold, open, full, call, refresh, notify }) {
                       <Button variant="danger-quiet" onClick={() => open({ type: 'delete-barber', shop })}><Trash2 size={16} />{t('Delete barber')}</Button>
                     </div>
                   </div>
-                  {shop.chairs.length ? shop.chairs.map((chair) => <ChairRow key={chair.id} shop={shop} chair={chair} now={now}
+                  {shop.chairs.length ? shop.chairs.map((chair) => <ChairRow key={chair.id} shop={shop} chair={chair} now={now} monthlyPrice={monthlyPrice}
                     open={open} call={call} refresh={refresh} notify={notify} />) : <p className="muted">{t('Add the first chair to create a check-in QR code.')}</p>}
                 </div>
               </td></tr>}
@@ -195,8 +201,10 @@ export function Owner({ data, screen, setScreen, open, date, call, refresh, noti
     <LoyaltySettings data={data} call={call} refresh={refresh} notify={notify} />
   </>;
   if (screen === 'barbers') return <>
-    <div className="page-heading"><div><h1>{t('Barbers & chairs')}</h1><p>{t('Add barbers, assign chair managers, and generate check-in QR codes.')}</p></div></div>
-    <Directory barbers={data.barbers} threshold={data.threshold} open={open} full call={call} refresh={refresh} notify={notify} />
+    <div className="page-heading barbers-heading"><div><h1>{t('Barbers & chairs')}</h1><p>{t('Add barbers, assign chair managers, and generate check-in QR codes.')}</p></div>
+      <Button variant="secondary" onClick={() => open({ type: 'import-shops' })}><ClipboardPaste size={18} aria-hidden="true" />{t('Paste shop names')}</Button>
+    </div>
+    <Directory barbers={data.barbers} threshold={data.threshold} monthlyPrice={data.monthlyPriceHalalas} open={open} full call={call} refresh={refresh} notify={notify} />
   </>;
   return <>
     <div className="page-heading overview-heading"><div><h1>{t('Good to see you, {name}.', { name: data.name })}</h1><p>{t('Here’s what’s happening across your barber network.')}</p></div><span className="date overview-date"><CalendarDays size={16} /> {date}</span></div>
@@ -212,7 +220,8 @@ export function Owner({ data, screen, setScreen, open, date, call, refresh, noti
       <Metric icon={Armchair} label="Chairs" value={chairCount} detail={t(assigned === 1 ? '{count} with a manager' : '{count} with managers', { count: number(assigned) })} />
       <Metric icon={ClipboardCheck} label="Confirmed visits" value={data.approved} detail={t(data.pending === 1 ? '{count} request awaiting approval' : '{count} requests awaiting approval', { count: number(data.pending) })} />
     </div>
-    <div className="overview-grid"><Directory barbers={data.barbers} threshold={data.threshold} open={open} call={call} refresh={refresh} notify={notify} />
+    <div className="overview-grid"><Directory barbers={data.barbers} threshold={data.threshold} monthlyPrice={data.monthlyPriceHalalas}
+      open={open} call={call} refresh={refresh} notify={notify} />
       <LoyaltyCard threshold={data.threshold} onEdit={() => setScreen('loyalty')} />
     </div>
   </>;
@@ -297,17 +306,54 @@ export function ChairQrDialog({ shop, chair, close, notify, showLinkControls = f
   </Modal>;
 }
 
-export function OwnerDialog({ dialog, close, call, refresh, notify }) {
+function ImportBarbershops({ close, call, refresh, notify }) {
+  const { t, number } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function submit(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const names = form.get('names').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    if (!names.length || names.length > 100) { setError('Enter up to 100 barbershop names, one per line.'); return; }
+    setBusy(true);
+    setError('');
+    try {
+      const { added, skipped } = await call('importBarbershops', { names, area: form.get('area').trim() });
+      close();
+      notify(t('Added {added}. Skipped {skipped} existing names.', { added: number(added), skipped: number(skipped) }));
+      await refresh().catch(() => notify('Saved. Refresh the page to see the update.'));
+    } catch (cause) { setError(callableMessage(cause)); }
+    finally { setBusy(false); }
+  }
+
+  return <Modal title={t('Paste shop names')} explicitDismiss close={() => { if (!busy) close(); }}>
+    <p className="muted">{t('Paste up to 100 names from a list you have permission to reuse. Enter one name per line.')}</p>
+    <form className="stack-form" onSubmit={submit}>
+      <label>{t('Barbershop names')}<textarea name="names" rows={7} dir="auto" maxLength={8100} required autoFocus disabled={busy} /></label>
+      <label>{t('Area (optional)')}<input name="area" maxLength={80} dir="auto" disabled={busy} /></label>
+      <Feedback error>{error}</Feedback>
+      <div className="modal-actions"><Button type="submit" disabled={busy}>{t(busy ? 'Saving…' : 'Import barbershops')}</Button></div>
+    </form>
+  </Modal>;
+}
+
+export function OwnerDialog({ dialog, monthlyPrice, close, call, refresh, notify }) {
   const { t } = useI18n();
   const { type, shop, chair } = dialog;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [renewalDays, setRenewalDays] = useState(subscriptionCycleDays);
+  const [editingDiscount, setEditingDiscount] = useState(false);
+  const [updatedChair, setUpdatedChair] = useState(null);
   const [managerMethod, setManagerMethod] = useState(chair?.managerEmail ? 'email' : 'phone');
   const adding = type === 'barber';
   const paying = type === 'subscription';
   const trial = type === 'trial';
   const suspending = type === 'suspend';
   const deleting = type === 'delete-chair' || type === 'delete-barber';
+  const editingChair = type === 'chair' && Boolean(chair);
+  const chairRate = updatedChair ?? chair;
   const title = trial ? 'Apply free trial' : paying ? 'Set subscription days' : suspending ? 'Suspend chair' : deleting ? (chair ? 'Delete chair' : 'Delete barber') :
     adding ? 'Add a barber' : chair ? 'Edit chair' : 'Add a chair';
   const action = paying ? 'Mark paid' : trial || suspending || deleting ? title : adding ? 'Add barber' : chair ? 'Save chair' : 'Add chair';
@@ -353,8 +399,28 @@ export function OwnerDialog({ dialog, close, call, refresh, notify }) {
   }
 
   if (type === 'qr') return <ChairQrDialog shop={shop} chair={chair} close={close} notify={notify} showLinkControls />;
-  return <Modal title={t(title)} close={() => { if (!busy) close(); }}>
+  if (type === 'import-shops') return <ImportBarbershops close={close} call={call} refresh={refresh} notify={notify} />;
+  return <Modal title={t(title)} close={() => { if (!busy) close(); }} explicitDismiss={editingChair} className={editingChair ? 'chair-edit-dialog' : ''}>
     {!adding && !deleting && <p className="muted"><bdi>{shop.name}</bdi>{(trial || paying || suspending) && <> · <bdi>{chair.name}</bdi></>}</p>}
+    {editingChair && <section className="chair-edit-discount">
+      <div className="chair-edit-discount-heading">
+        <div><h3>{t('Chair subscription discount')}</h3>
+          {chairRate.subscriptionDiscount && <DiscountRate monthlyPrice={monthlyPrice} percent={chairRate.subscriptionDiscount.percent} />}
+        </div>
+        <Button variant="secondary" aria-expanded={editingDiscount} aria-controls={editingDiscount ? 'chair-discount-editor' : undefined}
+          onClick={() => setEditingDiscount((current) => !current)}>
+          <BadgePercent size={17} aria-hidden="true" />{t(chairRate.subscriptionDiscount ? 'Change discount' : 'Apply discount')}
+        </Button>
+      </div>
+      {editingDiscount && <div id="chair-discount-editor">
+        <DiscountEditor inline editor={{ mode: 'chair', discount: { ...chairRate.subscriptionDiscount, shop, chair: chairRate } }}
+          call={call} close={() => setEditingDiscount(false)} onSaved={(message, next) => {
+            setUpdatedChair(next);
+            notify(message);
+            refresh().catch(() => notify('Saved. Refresh the page to see the update.'));
+          }} />
+      </div>}
+    </section>}
     <form className="stack-form" onSubmit={submit}>
       {deleting ? <p>{t(chair ? 'Permanently delete {name}, its visits, and its reservations? Its QR code will stop working.' :
         'Delete {name} and all its chairs? Their QR codes will stop working and pending requests will be declined.', { name: chair?.name ?? shop.name })}</p> : suspending ?
@@ -362,8 +428,10 @@ export function OwnerDialog({ dialog, close, call, refresh, notify }) {
         <label>{t('Free trial days')}<input name="days" type="number" inputMode="numeric" min="1" max="365" step="1" placeholder="14" required autoFocus /></label>
         <small className="muted">{t('The free trial starts today.')}</small>
       </> : paying ? <>
-        <label>{t('Subscription days')}<input name="days" type="number" inputMode="numeric" min="1" step="1" defaultValue={30} required autoFocus /></label>
+        <label>{t('Subscription days')}<input name="days" type="number" inputMode="numeric" min="1" step="1" value={renewalDays}
+          onChange={(event) => setRenewalDays(event.target.value)} required autoFocus /></label>
         <small className="muted">{t('The subscription will run from today.')}</small>
+        <DiscountRate monthlyPrice={monthlyPrice} percent={chair.subscriptionDiscount?.percent} days={Number(renewalDays)} />
       </> : <>
         <label>{t(adding ? 'Barber name' : 'Chair name')}<input name="name" dir="auto" placeholder={t(adding ? 'e.g. The Cut House' : 'e.g. Chair 01')} defaultValue={chair?.name} required maxLength={80} autoFocus /></label>
         {adding ? <label><span>{t('Area')} <span className="optional">{t('(optional)')}</span></span><input name="area" dir="auto" placeholder={t('e.g. Al Olaya, Riyadh')} maxLength={80} /></label> : <>

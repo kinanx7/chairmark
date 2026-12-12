@@ -35,6 +35,10 @@ export const formatDate = (timestamp, locale) => new Intl.DateTimeFormat(locale,
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Riyadh',
 }).format(timestamp);
 
+export const formatRiyals = (halalas, locale) => new Intl.NumberFormat(locale, {
+  style: 'currency', currency: 'SAR', minimumFractionDigits: 0,
+}).format(halalas / 100);
+
 export const callableMessage = (error) => error.message.replace(/ \[\d{3}\]$/, '');
 
 export const isUnavailableChairLink = (error) => ['functions/not-found', 'functions/invalid-argument'].includes(error.code);

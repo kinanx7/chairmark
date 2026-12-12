@@ -5,6 +5,8 @@ import { getDatabaseWithUrl } from 'firebase-admin/database';
 import { defineString } from 'firebase-functions/params';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
+import { maximumMonthlyPriceHalalas, subscriptionCharge, subscriptionCycleDays } from './subscription.js';
+import { barberTermsVersion } from './barber-terms.js';
 
 const app = initializeApp();
 const ownerEmail = defineString('CHAIRMARK_OWNER_EMAIL');
@@ -27,6 +29,7 @@ const read = async (path) => (await ref(path).get()).val();
 const shopPath = (barberId) => `shops/${barberId}`;
 const chairPath = (barberId, chairId) => `${shopPath(barberId)}/chairs/${chairId}`;
 const threshold = async () => (await read('program/threshold')) ?? 5;
+const monthlyPrice = () => read('program/monthlyPriceHalalas');
 
 async function rewardDefaults() {
   const program = await read('program');
@@ -71,8 +74,9 @@ function verifiedIdentity(auth) {
 const barberRequestPath = (uid) => `barberRequests/${uid}`;
 
 function barberRequestView(uid, entry) {
-  const { name, shopName, area, chairName, email, phone, pendingAt } = entry;
-  return { uid, name, shopName, area, chairName, email, phone, pendingAt };
+  const { name, shopName, area, chairName, email, phone, pendingAt, shopId, termsVersion, termsAcceptedAt } = entry;
+  return { uid, name, shopName, area, chairName, email, phone, pendingAt, shopId: shopId ?? null,
+    termsVersion: termsVersion ?? null, termsAcceptedAt: termsAcceptedAt ?? null };
 }
 
 function isPendingBarber(entry, identity) {
@@ -171,7 +175,7 @@ async function listActivity(barberId, collection, index, prefix, limit, newest) 
 }
 
 async function ownerDashboard() {
-  const [directory, defaults] = await Promise.all([read('directory'), rewardDefaults()]);
+  const [directory, defaults, monthlyPriceHalalas] = await Promise.all([read('directory'), rewardDefaults(), monthlyPrice()]);
   const results = await Promise.all(Object.entries(directory ?? {}).map(async ([id, shop]) => {
     const deletedAt = await read(`${shopPath(id)}/deletedAt`);
     if (deletedAt) return null;
@@ -184,7 +188,7 @@ async function ownerDashboard() {
   const barbers = results.filter(Boolean).sort((a, b) => b.createdAt - a.createdAt);
   const approved = barbers.reduce((sum, shop) => sum + (shop.counts?.approved ?? 0), 0);
   const pending = barbers.reduce((sum, shop) => sum + (shop.counts?.pending ?? 0), 0);
-  return { role: 'owner', name: 'Kinan', threshold: defaults.forNewChairs, approved, pending,
+  return { role: 'owner', name: 'Kinan', threshold: defaults.forNewChairs, approved, pending, monthlyPriceHalalas,
     barbers: barbers.map(({ counts, ...shop }) => shop) };
 }
 
@@ -192,13 +196,14 @@ async function assignedChairs(identity) {
   const assignments = await read(`managerAssignments/${identity}`);
   const chairs = await Promise.all(Object.entries(assignments ?? {}).map(async ([id, barberId]) => {
     const chair = await readActiveChair(barberId, id);
-    return managerKey(chair) === identity ? { id, barberId, name: chair.name, managerName: chair.managerName } : null;
+    return managerKey(chair) === identity ? { id, barberId, name: chair.name, managerName: chair.managerName,
+      subscriptionDiscount: chair.subscriptionDiscount ?? null, subscriptionDiscountRevision: chair.subscriptionDiscountRevision ?? 0 } : null;
   }));
   return chairs.filter(Boolean);
 }
 
 async function managerDashboard(chairs, identity, uid) {
-  const [legacyThreshold, announcements] = await Promise.all([threshold(), announcementStatus(uid)]);
+  const [legacyThreshold, announcements, monthlyPriceHalalas] = await Promise.all([threshold(), announcementStatus(uid), monthlyPrice()]);
   const results = await Promise.all(chairs.map(async (chair) => {
     const { id, barberId } = chair;
     const [shop, pending, recent, bookingRequests, confirmed, declined] = await Promise.all([
@@ -211,6 +216,7 @@ async function managerDashboard(chairs, identity, uid) {
     const current = await readActiveChair(barberId, id);
     return managerKey(current) === identity && shop ? {
       ...chair, barberName: shop.name, code: current.code ?? null, suspended: chairIsPaused(current),
+      subscriptionDiscount: current.subscriptionDiscount ?? null, subscriptionDiscountRevision: current.subscriptionDiscountRevision ?? 0,
       trialUntil: current.trialUntil ?? null, pending, recent,
       visitsPerReward: current.visitsPerReward ?? legacyThreshold,
       reservations: [...bookingRequests, ...confirmed, ...declined],
@@ -218,7 +224,7 @@ async function managerDashboard(chairs, identity, uid) {
   }));
   const visible = results.filter(Boolean);
   if (!visible.length) return null;
-  return { role: 'manager', name: visible[0].managerName, chairs: visible, announcements,
+  return { role: 'manager', name: visible[0].managerName, chairs: visible, announcements, monthlyPriceHalalas,
     discounts: await managerDiscounts(uid, visible) };
 }
 
@@ -266,20 +272,24 @@ async function customerSavedChairs(uid, profile, legacyThreshold) {
 async function customerDashboard(uid) {
   const [profile, requiredVisits] = await Promise.all([read(`profiles/${uid}`), threshold()]);
   const historyQuery = Promise.all(Object.keys(profile?.barbers ?? {}).map(async (barberId) => {
-    const [card, visits, reservations, shop, deletedAt, chairs] = await Promise.all([
+    const [card, visits, reservations, shop, deletedAt, chairs, rating, completed] = await Promise.all([
       read(`${shopPath(barberId)}/cards/${uid}`), listActivity(barberId, 'visits', 'customerTimeline', `${uid}:`, 50, true),
       listActivity(barberId, 'reservations', 'customerTimeline', `${uid}:`, 50, true),
       read(`directory/${barberId}`), read(`${shopPath(barberId)}/deletedAt`), read(`${shopPath(barberId)}/chairs`),
+      read(`${shopPath(barberId)}/ratings/${uid}`), read(`${shopPath(barberId)}/ratingPrompts/${uid}`),
     ]);
     const hasChair = (entry) => chairs?.[entry.chairId] && !chairs[entry.chairId].deletedAt;
+    const prompt = completed && shop && !deletedAt && hasChair(completed) && isNewRatingPrompt(completed, rating) ?
+      { barberId, barberName: shop.name, visitId: completed.visitId, reviewedAt: completed.reviewedAt, score: rating?.score ?? null } : null;
     return { card: card && shop ? { barberId, barberName: shop.name, unavailable: Boolean(deletedAt), ...card } : null,
-      visits: visits.filter(hasChair), reservations: reservations.filter(hasChair) };
+      visits: visits.filter(hasChair), reservations: reservations.filter(hasChair), prompt };
   }));
   const [history, savedChairs] = await Promise.all([historyQuery, customerSavedChairs(uid, profile, requiredVisits)]);
   const visits = history.flatMap((item) => item.visits).sort((a, b) => b.createdAt - a.createdAt).slice(0, 50);
   return { role: 'customer', name: profile?.name ?? '', threshold: requiredVisits, visits, savedChairs,
     reservations: history.flatMap((item) => item.reservations).sort((a, b) => b.createdAt - a.createdAt).slice(0, 50),
-    cards: history.map((item) => item.card).filter(Boolean) };
+    cards: history.map((item) => item.card).filter(Boolean),
+    ratingPrompts: history.map((item) => item.prompt).filter(Boolean).sort((a, b) => b.reviewedAt - a.reviewedAt) };
 }
 
 export const getDashboard = callable(async (request) => {
@@ -289,15 +299,9 @@ export const getDashboard = callable(async (request) => {
   const chairs = await assignedChairs(identity);
   const manager = chairs.length ? await managerDashboard(chairs, identity, auth.uid) : null;
   if (manager) return manager;
-  const applicationRef = ref(barberRequestPath(auth.uid));
   let application = await read(barberRequestPath(auth.uid));
   if (application?.status === 'draft' && application.identity === identity) {
-    const pendingAt = Date.now();
-    const result = await applicationRef.transaction((entry) => {
-      if (entry === null) return null;
-      return entry?.status === 'draft' && entry.identity === identity ? { ...entry, status: 'pending', pendingAt } : entry;
-    }, undefined, false);
-    application = result.snapshot.val();
+    application = await submitVerifiedApplication(auth.uid, application);
   }
   if (isPendingBarber(application, identity)) {
     return { role: 'applicant', name: application.name, application: barberRequestView(auth.uid, application) };
@@ -317,14 +321,16 @@ export const saveBarberApplication = callable(async (request) => {
   const phone = email ? '' : identity;
   if (input.contact !== (email || phone)) throw new HttpsError('failed-precondition', 'Verify the contact used for this barber application.');
   if (!isDraft && (await assignedChairs(identity)).length) return { status: 'approved' };
+  if (input.termsVersion !== barberTermsVersion) throw new HttpsError('failed-precondition', 'Accept the barber terms to continue.');
   const entry = {
     name: label(input.name, 'name'),
     shopName: label(input.shopName, 'barbershop name'),
     area: input.area ? label(input.area, 'area') : '',
     chairName: label(input.chairName, 'chair name'),
-    email, phone, identity, status: isDraft ? 'draft' : 'pending',
-    ...(!isDraft && { pendingAt: Date.now() }),
+    email, phone, identity, status: 'draft', termsVersion: barberTermsVersion, termsAcceptedAt: Date.now(),
+    ...(input.shopId && { shopId: id(input.shopId) }),
   };
+  if (!isDraft) return { status: (await submitVerifiedApplication(auth.uid, entry)).status };
   const record = ref(barberRequestPath(auth.uid));
   const result = await record.transaction((current) => {
     if (current?.identity === identity && ['pending', 'approved'].includes(current.status)) return current;
@@ -338,6 +344,27 @@ export const saveBarberApplication = callable(async (request) => {
   }
   return { status };
 });
+
+async function submitVerifiedApplication(uid, entry) {
+  const key = ref('directory').push().key;
+  const pendingAt = Date.now();
+  return transactRecord(ref(), (database) => {
+    if (database.accountDeletions?.[uid]) {
+      throw new HttpsError('unauthenticated', 'This account was deleted. Sign up again to continue.', { reason: 'account-deleted' });
+    }
+    const requests = database.barberRequests ??= {};
+    const current = requests[uid];
+    if (current?.identity === entry.identity && ['pending', 'approved'].includes(current.status)) return current;
+    const draft = current?.identity === entry.identity && current.termsAcceptedAt ? current : entry;
+    const directory = database.directory ??= {};
+    const selected = draft.shopId && directory[draft.shopId] && !database.shops?.[draft.shopId]?.deletedAt ? draft.shopId : null;
+    const shopId = selected ?? findDirectoryShop(database, draft.shopName, draft.area) ?? key;
+    const shop = directory[shopId] ??= { name: draft.shopName, area: draft.area, createdAt: pendingAt, pendingListing: true };
+    const pending = { ...draft, shopId, shopName: shop.name, area: shop.area ?? '', status: 'pending', pendingAt };
+    requests[uid] = pending;
+    return pending;
+  }, { allowEmpty: true });
+}
 
 export const listBarberRequests = callable(async (request) => {
   requiredOwner(request);
@@ -365,8 +392,8 @@ export const approveBarberRequest = callable(async (request) => {
     throw new HttpsError('failed-precondition', 'The applicant must have a verified email or mobile number.');
   }
   const existingBarber = request.data?.barberId ? id(request.data.barberId) : null;
-  const barberId = existingBarber ?? ref('directory').push().key;
-  const chairId = ref(`${shopPath(barberId)}/chairs`).push().key;
+  const newBarberId = ref('directory').push().key;
+  const chairId = ref('directory').push().key;
   const chairName = label(request.data?.chairName, 'chair name');
   const code = randomBytes(18).toString('base64url');
   const now = Date.now();
@@ -378,16 +405,15 @@ export const approveBarberRequest = callable(async (request) => {
     }
     const directory = database.directory ??= {};
     const shops = database.shops ??= {};
+    const requestedShop = entry.shopId && directory[entry.shopId] && !shops[entry.shopId]?.deletedAt ? entry.shopId : null;
+    const barberId = existingBarber ?? requestedShop ?? findDirectoryShop(database, entry.shopName, entry.area) ?? newBarberId;
     if (existingBarber) {
       requiredRecord(directory[barberId], 'This barber could not be found.');
       requireActiveShop(shops[barberId] ?? {});
-    } else {
-      const match = Object.entries(directory).find(([key, shop]) => !shops[key]?.deletedAt &&
-        sameBarberLabel(shop.name, entry.shopName) && sameBarberLabel(shop.area ?? '', entry.area));
-      if (match) throw new HttpsError('already-exists', 'This barbershop already exists. Select it before approving.');
-      directory[barberId] = { name: entry.shopName, area: entry.area, createdAt: now };
     }
+    directory[barberId] ??= { name: entry.shopName, area: entry.area, createdAt: now };
     const shop = shops[barberId] ??= {};
+    delete directory[barberId].pendingListing;
     const chairs = shop.chairs ??= {};
     if (Object.values(chairs).some((chair) => !chair.deletedAt && sameBarberLabel(chair.name, chairName))) {
       throw new HttpsError('already-exists', 'This chair name is already used at this barbershop.');
@@ -398,13 +424,19 @@ export const approveBarberRequest = callable(async (request) => {
     (database.chairCodes ??= {})[code] = { barberId, chairId };
     const assignments = database.managerAssignments ??= {};
     (assignments[entry.identity] ??= {})[chairId] = barberId;
-    database.barberRequests[uid] = { status: 'approved', identity: entry.identity, barberId, chairId, approvedAt: now };
+    database.barberRequests[uid] = { status: 'approved', identity: entry.identity, barberId, chairId, approvedAt: now,
+      ...(entry.termsAcceptedAt && { termsAcceptedAt: entry.termsAcceptedAt, termsVersion: entry.termsVersion }) };
     return { barberId, chairId };
   });
 });
 
 function sameBarberLabel(first, second) {
-  return first.normalize('NFKC').trim().toLowerCase() === second.normalize('NFKC').trim().toLowerCase();
+  return searchText(first) === searchText(second);
+}
+
+function findDirectoryShop(database, name, area, anyArea = false) {
+  return Object.entries(database.directory ?? {}).find(([key, shop]) => !database.shops?.[key]?.deletedAt &&
+    sameBarberLabel(shop.name, name) && (anyArea || sameBarberLabel(shop.area ?? '', area)))?.[0];
 }
 
 export const saveProfile = callable(async (request) => {
@@ -418,9 +450,82 @@ export const addBarber = callable(async (request) => {
   requiredOwner(request);
   const name = label(request.data?.name, 'barber name');
   const area = request.data?.area ? label(request.data.area, 'area') : '';
-  const barber = ref('directory').push();
-  await barber.set({ name, area, createdAt: Date.now() });
-  return { id: barber.key };
+  const key = ref('directory').push().key;
+  const now = Date.now();
+  return transactRecord(ref(), (database) => {
+    const directory = database.directory ??= {};
+    const barberId = findDirectoryShop(database, name, area) ?? key;
+    const shop = directory[barberId] ??= { name, area, createdAt: now };
+    delete shop.pendingListing;
+    return { id: barberId };
+  }, { allowEmpty: true });
+});
+
+export const importBarbershops = callable(async (request) => {
+  requiredOwner(request);
+  const { names, area: inputArea } = request.data ?? {};
+  if (!Array.isArray(names) || !names.length || names.length > 100) {
+    throw new HttpsError('invalid-argument', 'Enter up to 100 barbershop names, one per line.');
+  }
+  const area = inputArea ? label(inputArea, 'area') : '';
+  const now = Date.now();
+  const entries = names.map((value) => ({ key: ref('directory').push().key, name: label(value, 'barbershop name') }));
+  return transactRecord(ref(), (database) => {
+    const directory = database.directory ??= {};
+    let added = 0;
+    for (const { key, name } of entries) {
+      const shopId = findDirectoryShop(database, name, area, !area) ?? key;
+      if (directory[shopId] && !directory[shopId].pendingListing) continue;
+      const shop = directory[shopId] ??= { name, area, createdAt: now };
+      delete shop.pendingListing;
+      added++;
+    }
+    return { added, skipped: names.length - added };
+  }, { allowEmpty: true });
+});
+
+export const searchBarbershops = callable(async (request) => {
+  const { query = '', offset = 0, application = false, visibility = 'visible' } = request.data ?? {};
+  if (typeof query !== 'string' || query.length > 100 || !Number.isSafeInteger(offset) || offset < 0 ||
+      typeof application !== 'boolean' || !['visible', 'hidden'].includes(visibility)) {
+    throw new HttpsError('invalid-argument', 'This link or request is invalid.');
+  }
+  if (visibility === 'hidden') requiredOwner(request);
+  const keywords = searchText(query).split(' ').filter(Boolean);
+  const directory = Object.entries(await read('directory') ?? {}).filter(([, shop]) => {
+    const text = searchText(`${shop.name} ${shop.area ?? ''}`);
+    return (application || (!shop.pendingListing && (shop.ratingsVisibility ?? 'visible') === visibility)) &&
+      keywords.every((word) => text.includes(word));
+  }).sort(([idA, a], [idB, b]) => a.name.localeCompare(b.name) || idA.localeCompare(idB));
+  const limit = application ? 8 : 24;
+  const shops = await Promise.all(directory.slice(offset, offset + limit).map(async ([id, shop]) => {
+    const [deletedAt, summary] = await Promise.all([
+      read(`${shopPath(id)}/deletedAt`), application ? null : read(`${shopPath(id)}/ratingSummary`),
+    ]);
+    if (deletedAt) return null;
+    const entry = { id, name: shop.name, area: shop.area ?? '' };
+    if (application) return entry;
+    return { ...entry, count: summary?.count ?? 0, average: summary?.count ? summary.total / summary.count : null };
+  }));
+  return { shops: shops.filter(Boolean), next: offset + limit < directory.length ? offset + limit : null };
+});
+
+export const setBarbershopRatingVisibility = callable(async (request) => {
+  requiredOwner(request);
+  const barberId = id(request.data?.barberId);
+  const visibility = request.data?.visibility;
+  if (!['visible', 'hidden', 'removed'].includes(visibility)) {
+    throw new HttpsError('invalid-argument', 'This link or request is invalid.');
+  }
+  if (await read(`${shopPath(barberId)}/deletedAt`)) throw new HttpsError('not-found', 'This barber is no longer available.');
+  return transactRecord(ref(`directory/${barberId}`), (shop) => {
+    if (shop.pendingListing || (shop.ratingsVisibility === 'removed' && visibility !== 'removed')) {
+      throw new HttpsError('not-found', 'This ratings listing is no longer available.');
+    }
+    if (visibility === 'visible') delete shop.ratingsVisibility;
+    else shop.ratingsVisibility = visibility;
+    return { visibility };
+  });
 });
 
 export const updateChair = callable(async (request) => {
@@ -491,20 +596,35 @@ export const payChairSubscription = callable(async (request) => {
   requiredOwner(request);
   const barberId = id(request.data?.barberId);
   const chairId = id(request.data?.chairId);
-  const days = request.data?.days ?? 30;
+  const days = request.data?.days ?? subscriptionCycleDays;
   const paidAt = Date.now();
   const maxDays = Math.floor((8_640_000_000_000_000 - paidAt) / 86_400_000);
   if (!Number.isSafeInteger(days) || days < 1 || days > maxDays) {
     throw new HttpsError('invalid-argument', 'Enter a valid whole number of days.');
   }
+  const baseMonthlyHalalas = await monthlyPrice();
   return transactShop(barberId, (state) => {
     requireActiveShop(state);
     const chair = requireActiveChair(state.chairs?.[chairId]);
     chair.paidUntil = paidAt + days * 86_400_000;
     delete chair.suspendedAt;
     delete chair.trialUntil;
-    return { paidUntil: chair.paidUntil };
+    const discountPercent = chair.subscriptionDiscount?.percent ?? 0;
+    const amountHalalas = subscriptionCharge(baseMonthlyHalalas, discountPercent, days);
+    chair.lastPayment = { recordedAt: paidAt, days, discountPercent,
+      ...(baseMonthlyHalalas != null && { baseMonthlyHalalas, amountHalalas }) };
+    return { paidUntil: chair.paidUntil, amountHalalas, discountPercent };
   });
+});
+
+export const setSubscriptionRate = callable(async (request) => {
+  requiredOwner(request);
+  const amount = request.data?.monthlyPriceHalalas;
+  if (!Number.isInteger(amount) || amount < 0 || amount > maximumMonthlyPriceHalalas) {
+    throw new HttpsError('invalid-argument', 'Enter a monthly price from 0 to 1,000,000 SAR with up to two decimal places.');
+  }
+  await ref('program/monthlyPriceHalalas').set(amount);
+  return { monthlyPriceHalalas: amount };
 });
 
 export const startChairTrial = callable(async (request) => {
@@ -736,9 +856,46 @@ export const reviewVisit = callable(async (request) => {
         const counts = state.counts ??= {};
         counts.approved = (counts.approved ?? 0) + 1;
       }
+      const prompts = state.ratingPrompts ??= {};
+      const prompt = { visitId, chairId: visit.chairId, reviewedAt };
+      if (isNewRatingPrompt(prompt, prompts[visit.customerId])) prompts[visit.customerId] = prompt;
     }
     finishVisit(state, visitId, visit, status, reviewedAt);
     return { status };
+  });
+});
+
+function isNewRatingPrompt(prompt, previous) {
+  return !previous || prompt.reviewedAt > previous.reviewedAt ||
+    (prompt.reviewedAt === previous.reviewedAt && prompt.visitId > previous.visitId);
+}
+
+export const rateBarbershop = callable(async (request) => {
+  const uid = await requireCustomer(request);
+  const barberId = id(request.data?.barberId);
+  const visitId = id(request.data?.visitId, 220);
+  const score = request.data?.score;
+  if (score !== null && (!Number.isInteger(score) || score < 1 || score > 5)) {
+    throw new HttpsError('invalid-argument', 'Choose a rating from 1 to 5 stars.');
+  }
+  return transactShop(barberId, (shop) => {
+    requireActiveShop(shop);
+    const previous = shop.ratings?.[uid];
+    if (previous?.visitId === visitId) return { ok: true };
+    const prompt = shop.ratingPrompts?.[uid];
+    if (prompt?.visitId !== visitId || !isNewRatingPrompt(prompt, previous)) {
+      throw new HttpsError('failed-precondition', 'This visit is no longer available to rate.');
+    }
+    requireActiveChair(shop.chairs?.[prompt.chairId]);
+    const ratings = shop.ratings ??= {};
+    const summary = shop.ratingSummary ??= { total: 0, count: 0 };
+    if (score !== null) {
+      summary.total += score - (previous?.score ?? 0);
+      if (!previous?.score) summary.count++;
+    }
+    const currentScore = score ?? previous?.score;
+    ratings[uid] = { visitId, reviewedAt: prompt.reviewedAt, ...(currentScore && { score: currentScore }) };
+    return { ok: true };
   });
 });
 
@@ -959,8 +1116,10 @@ async function listConfirmedLogVisits(barberId, chairId, kind, before) {
 
 export const getBookableChairs = callable(async (request) => {
   await requireCustomer(request);
-  const directory = await read('directory');
+  const barberId = request.data?.barberId ? id(request.data.barberId) : null;
+  const directory = barberId ? { [barberId]: await read(`directory/${barberId}`) } : await read('directory');
   const shops = await Promise.all(Object.entries(directory ?? {}).map(async ([barberId, shop]) => {
+    if (!shop || shop.pendingListing) return [];
     const [chairs, deletedAt] = await Promise.all([read(`${shopPath(barberId)}/chairs`), read(`${shopPath(barberId)}/deletedAt`)]);
     if (deletedAt) return [];
     return Object.entries(chairs ?? {}).filter(([, chair]) => !chair.deletedAt && !chairIsPaused(chair) && managerKey(chair))
@@ -1262,42 +1421,76 @@ function discountDetails(input) {
 
 async function managerDiscounts(uid, chairs, includeSeen = false) {
   const snapshot = await ref('discounts').orderByChild('active').equalTo(true).get();
-  const offers = Object.entries(snapshot.val() ?? {});
-  if (!offers.length) return [];
+  const campaigns = Object.entries(snapshot.val() ?? {});
+  const recurring = chairs.filter((chair) => chair.subscriptionDiscount).map((chair) => ({
+    ...chair.subscriptionDiscount, id: `chair:${chair.id}`, revision: chair.subscriptionDiscountRevision,
+    chairName: chair.name, barberName: chair.barberName ?? '', recurring: true,
+  }));
+  if (!campaigns.length && !recurring.length) return [];
   const [seen, application] = await Promise.all([
     includeSeen ? null : read(`profiles/${uid}/discountsSeen`),
-    offers.some(([, entry]) => entry.audience === 'new') ? read(barberRequestPath(uid)) : null,
+    campaigns.some(([, entry]) => entry.audience === 'new') ? read(barberRequestPath(uid)) : null,
   ]);
   let approvedAt = application?.approvedAt;
   if (!approvedAt && application?.status === 'approved' && chairs.some(({ id }) => id === application.chairId)) {
     approvedAt = await read(`${chairPath(application.barberId, application.chairId)}/createdAt`);
   }
   const now = Date.now();
-  return offers.filter(([key, offer]) => {
-    if ((seen?.[key] ?? 0) >= offer.revision) return false;
+  const eligible = campaigns.filter(([, offer]) => {
     if (offer.audience === 'all') return true;
     if (offer.audience === 'new') return approvedAt > 0 && now < approvedAt + offer.newDays * 86_400_000;
     return offer.audience === 'shops' && chairs.some((chair) => offer.barberIds?.includes(chair.barberId));
-  }).sort(([, a], [, b]) => b.updatedAt - a.updatedAt)
-    .map(([id, { percent, message, revision }]) => ({ id, percent, message, revision }));
+  }).map(([id, { percent, message, revision, updatedAt }]) => ({ id, percent, message, revision, updatedAt }));
+  return [...recurring, ...eligible].filter((offer) => (seen?.[offer.id] ?? 0) < offer.revision)
+    .sort((a, b) => Number(Boolean(b.recurring)) - Number(Boolean(a.recurring)) || b.updatedAt - a.updatedAt);
 }
 
 export const listDiscounts = callable(async (request) => {
   requiredOwner(request);
   return Object.entries(await read('discounts') ?? {})
-    .map(([id, entry]) => ({ id, ...entry })).sort((a, b) => Number(b.active) - Number(a.active) || b.updatedAt - a.updatedAt);
+    .filter(([, entry]) => !entry.deleted).map(([id, entry]) => ({ id, ...entry }))
+    .sort((a, b) => Number(b.active) - Number(a.active) || b.updatedAt - a.updatedAt);
 });
+
+async function saveChairDiscount(input) {
+  const barberId = id(input.barberId);
+  const chairId = id(input.chairId);
+  const details = input.action === 'set-chair' ? discountDetails(input) : null;
+  const now = Date.now();
+  return transactShop(barberId, (state) => {
+    requireActiveShop(state);
+    const chair = requireActiveChair(state.chairs?.[chairId]);
+    const current = chair.subscriptionDiscount;
+    const revision = chair.subscriptionDiscountRevision ?? 0;
+    if ((!details && !current) || (details && current?.percent === details.percent && current.message === details.message)) {
+      return { revision };
+    }
+    if (revision !== input.revision) {
+      throw new HttpsError('aborted', 'This chair discount changed. Refresh and try again.');
+    }
+    if (details) chair.subscriptionDiscount = { ...details, updatedAt: now };
+    else delete chair.subscriptionDiscount;
+    chair.subscriptionDiscountRevision = revision + 1;
+    return { revision: chair.subscriptionDiscountRevision };
+  });
+}
 
 export const saveDiscount = callable(async (request) => {
   requiredOwner(request);
   const input = request.data ?? {};
+  if (input.action === 'set-chair' || input.action === 'delete-chair') return saveChairDiscount(input);
   const key = id(input.discountId);
   const record = ref(`discounts/${key}`);
   const now = Date.now();
+  if (input.action === 'delete') {
+    await record.transaction(() => ({ deleted: true, active: false }), undefined, false);
+    return { id: key };
+  }
   if (input.action === 'create') {
     const details = { ...discountDetails(input), ...discountAudience(input) };
     const result = await record.transaction((entry) => entry ?? { ...details, active: true, revision: 1, updatedAt: now });
     if (!result.committed) throw new HttpsError('aborted', 'Something went wrong. Please try again.');
+    if (result.snapshot.val()?.deleted) throw new HttpsError('not-found', 'This discount was deleted.');
     return { id: key };
   }
   let changes;
@@ -1306,12 +1499,12 @@ export const saveDiscount = callable(async (request) => {
   else if (input.action === 'status' && typeof input.active === 'boolean') changes = { active: input.active };
   else throw new HttpsError('invalid-argument', 'This link or request is invalid.');
   const result = await record.transaction((entry) => {
-    if (!entry) return null;
+    if (!entry || entry.deleted) return entry;
     const changed = Object.entries(changes).some(([field, value]) =>
       JSON.stringify(entry[field] ?? null) !== JSON.stringify(value));
     return changed ? { ...entry, ...changes, revision: entry.revision + 1, updatedAt: now } : entry;
   }, undefined, false);
-  if (!result.committed || !result.snapshot.exists()) throw new HttpsError('not-found', 'This discount could not be found.');
+  if (!result.committed || !result.snapshot.exists() || result.snapshot.val().deleted) throw new HttpsError('not-found', 'This discount could not be found.');
   return { id: key };
 });
 
@@ -1429,6 +1622,13 @@ function eraseCustomerData(database, uid, now) {
   }
   for (const shop of Object.values(database.shops ?? {})) {
     if (shop.cards) delete shop.cards[uid];
+    if (shop.ratingPrompts) delete shop.ratingPrompts[uid];
+    const score = shop.ratings?.[uid]?.score;
+    if (score && shop.ratingSummary) {
+      shop.ratingSummary.total -= score;
+      shop.ratingSummary.count--;
+    }
+    if (shop.ratings) delete shop.ratings[uid];
     for (const [key, visit] of Object.entries(shop.visits ?? {})) {
       if (visit.customerId !== uid) continue;
       if (visit.status === 'pending') finishVisit(shop, key, visit, 'declined', now);

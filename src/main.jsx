@@ -1,7 +1,7 @@
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { onIdTokenChanged, signOut } from 'firebase/auth';
-import { BadgePercent, CalendarDays, ClipboardList, Gift, LayoutGrid, LogOut, MessageSquare, Rocket, Scissors, Store, UserRoundPlus, Users } from 'lucide-react';
+import { BadgePercent, CalendarDays, ClipboardList, Gift, LayoutGrid, LogOut, MessageSquare, Rocket, Scissors, Star, Store, UserRoundPlus, Users } from 'lucide-react';
 import '@fontsource-variable/dm-sans';
 import '@fontsource-variable/manrope';
 import '@fontsource-variable/noto-sans-arabic';
@@ -11,9 +11,11 @@ import { auth, liveCall } from './firebase';
 import { AuthPage, VerifyEmail } from './signin';
 import { clearBarberDraft, submitBarberDraft } from './barber-draft';
 import { BarberRequests, PendingBarberApplication } from './barber-requests';
+import { BarberTerms } from './barber-terms';
 import { Discounts } from './discounts';
 import { ChairQrDialog, Owner, OwnerDialog } from './owner';
 import { Customer, Manager } from './visits';
+import { RatingPrompts, ShopRatings } from './ratings';
 import { Brand, Button, Modal } from './ui';
 import { LanguageProvider, LanguageSelect, useI18n } from './i18n';
 import { HomeScreenButton, HomeScreenPrompt, HomeScreenProvider } from './home-screen';
@@ -28,6 +30,7 @@ const AnnouncementRocket = lazy(() => import('./communications').then((module) =
 const navigation = {
   overview: { label: 'Overview', icon: LayoutGrid },
   barbers: { label: 'Barbers & chairs', icon: Store },
+  ratings: { label: 'Barbershop ratings', icon: Star },
   barberRequests: { label: 'Barber requests', icon: UserRoundPlus },
   discounts: { label: 'Discounts', icon: BadgePercent },
   loyalty: { label: 'Loyalty settings', icon: Gift },
@@ -38,6 +41,7 @@ const navigation = {
 };
 const managerNavigation = { overview: { label: 'Visit requests', icon: LayoutGrid }, log: navigation.log, complaints: navigation.complaints };
 const pendingManagerNavigation = { overview: managerNavigation.overview };
+const customerNavigation = { overview: { label: 'My visits', icon: Gift }, ratings: navigation.ratings };
 const roles = { owner: 'Owner', manager: 'Chair manager', customer: 'Customer', applicant: 'Chair manager' };
 
 function AccountDetails({ account, name, data, close }) {
@@ -163,9 +167,9 @@ function App() {
 
   const activeRole = data.role;
   const owner = activeRole === 'owner';
-  const menu = owner ? navigation : activeRole === 'manager' ? managerNavigation : activeRole === 'applicant' ? pendingManagerNavigation : null;
-  const section = menu && Object.hasOwn(menu, screen) ? screen : 'overview';
-  const breadcrumb = menu ? menu[section].label : 'My visits';
+  const menu = owner ? navigation : activeRole === 'manager' ? managerNavigation : activeRole === 'applicant' ? pendingManagerNavigation : customerNavigation;
+  const section = Object.hasOwn(menu, screen) ? screen : 'overview';
+  const breadcrumb = menu[section].label;
   const accountName = owner ? 'Kinan Rahal' : data.name || t(roles[activeRole]);
   const initials = accountName.split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
   const managerQr = activeRole === 'manager' && dialog?.type === 'manager-qr' && data.chairs.find((chair) => chair.id === dialog.chairId && chair.code);
@@ -175,14 +179,19 @@ function App() {
 
   return renderPage(<div className="shell">
     <a className="skip" href="#main">{t('Skip to content')}</a>
-    <aside className={`sidebar${menu ? '' : ' single-section'}`}>
+    <aside className={`sidebar${owner ? ' owner-sidebar' : ''}`}>
       <div className="sidebar-brand"><Brand /></div>
       <div className="nav-area">
         <p className="nav-label">{t('WORKSPACE')}</p>
+        {owner && <label className="chair-select mobile-workspace-selector">
+          <span className="sr-only">{t('Workspace')}</span>
+          <select value={section} onChange={(event) => navigate(event.target.value)}>
+            {Object.entries(menu).map(([key, item]) => <option key={key} value={key}>{t(item.label)}</option>)}
+          </select>
+        </label>}
         <nav aria-label={t('Workspace')}>
-          {menu ? Object.entries(menu).map(([key, item]) => <button key={key} type="button" className={`nav-item ${section === key ? 'selected' : ''}`}
-            aria-current={section === key ? 'page' : undefined} onClick={() => navigate(key)}><item.icon size={19} />{t(item.label)}</button>) :
-            <span className="nav-item selected" aria-current="page"><Gift size={19} />{t(breadcrumb)}</span>}
+          {Object.entries(menu).map(([key, item]) => <button key={key} type="button" className={`nav-item ${section === key ? 'selected' : ''}`}
+            aria-current={section === key ? 'page' : undefined} onClick={() => navigate(key)}><item.icon size={19} />{t(item.label)}</button>)}
         </nav>
       </div>
       <div className="sidebar-bottom">
@@ -193,7 +202,7 @@ function App() {
         </div>
       </div>
     </aside>
-    <div className={`workspace${menu ? '' : ' single-section'}`}>
+    <div className="workspace">
       <header className="topbar">
         <div className="breadcrumb"><span>{t(workspace)}</span><span className="crumb-divider">/</span><strong>{t(breadcrumb)}</strong></div>
         <div className="top-actions">
@@ -208,7 +217,9 @@ function App() {
       <main id="main" className="main">
         {error && <p className="feedback error" role="alert">{t(error)}</p>}
         {owner && section === 'barberRequests' && <BarberRequests barbers={data.barbers} call={liveCall} refresh={refresh} notify={setNotice} />}
-        {owner && section === 'discounts' && <Discounts barbers={data.barbers} call={liveCall} notify={setNotice} />}
+        {section === 'ratings' && <ShopRatings call={liveCall} refresh={refresh} notify={setNotice} owner={owner} canBook={!owner && Boolean(data.name)} />}
+        {owner && section === 'discounts' && <Discounts barbers={data.barbers} monthlyPrice={data.monthlyPriceHalalas}
+          call={liveCall} notify={setNotice} refresh={refresh} />}
         {section === 'log' && <Suspense fallback={<p role="status">{t('Loading chair history…')}</p>}><ChairLog key={activeRole} call={liveCall} owner={owner} notify={setNotice} /></Suspense>}
         {owner && section === 'accounts' && <Suspense fallback={<p role="status">{t('Loading accounts…')}</p>}><AccountManager call={liveCall} notify={setNotice} /></Suspense>}
         {(section === 'complaints' || section === 'announcements') && <Suspense fallback={<p role="status">{t('Loading messages…')}</p>}>
@@ -218,7 +229,8 @@ function App() {
         {owner && ['overview', 'barbers', 'loyalty'].includes(section) && <Owner data={data} screen={section} setScreen={navigate} open={setDialog} date={date} call={liveCall} refresh={refresh} notify={setNotice} />}
         {activeRole === 'manager' && section === 'overview' && <Manager key={user.uid} data={data} call={liveCall} refresh={refresh} notify={setNotice} showDiscounts={!dialog}
           showQr={(chairId) => setDialog({ type: 'manager-qr', chairId })} />}
-        {activeRole === 'customer' && <Customer data={data} code={scanCode} clearChairLink={clearChairLink} call={liveCall} refresh={refresh} notify={setNotice} />}
+        {activeRole === 'customer' && section === 'overview' && <Customer data={data} code={scanCode} clearChairLink={clearChairLink}
+          call={liveCall} refresh={refresh} notify={setNotice} />}
         {activeRole === 'applicant' && <PendingBarberApplication application={data.application} refresh={refresh} />}
         <footer className="main-footer"><Scissors size={14} /> <span>ChairMarks</span><span className="footer-divider" /> {t('Barber loyalty')}</footer>
       </main>
@@ -226,9 +238,12 @@ function App() {
     {dialog?.type === 'account' && <AccountDetails account={user} name={accountName} data={data} close={closeDialog} />}
     {managerQr && <ChairQrDialog shop={{ name: managerQr.barberName }} chair={managerQr} close={closeDialog} />}
     {owner && dialog && dialog.type !== 'account' && dialog.type !== 'manager-qr' &&
-      <OwnerDialog dialog={dialog} close={closeDialog} call={liveCall} refresh={refresh} notify={setNotice} />}
+      <OwnerDialog dialog={dialog} monthlyPrice={data.monthlyPriceHalalas} close={closeDialog} call={liveCall} refresh={refresh} notify={setNotice} />}
+    {activeRole === 'customer' && data.name && data.ratingPrompts?.length > 0 && <RatingPrompts key={user.uid} prompts={data.ratingPrompts} call={liveCall}
+      refresh={refresh} notify={setNotice} />}
     {notice && <div role="status" className="toast">{t(notice)}</div>}
   </div>);
 }
 
-createRoot(document.getElementById('root')).render(<LanguageProvider><ThemeProvider><HomeScreenProvider><App /></HomeScreenProvider></ThemeProvider></LanguageProvider>);
+const page = new URLSearchParams(location.search).get('terms') === 'barber' ? <BarberTerms /> : <HomeScreenProvider><App /></HomeScreenProvider>;
+createRoot(document.getElementById('root')).render(<LanguageProvider><ThemeProvider>{page}</ThemeProvider></LanguageProvider>);

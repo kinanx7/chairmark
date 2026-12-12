@@ -1,3 +1,5 @@
+import { barberTermsVersion } from '../functions/barber-terms';
+
 const draftKey = 'chairmark-barber-application';
 
 function readDraft() {
@@ -18,6 +20,10 @@ export function clearBarberDraft(contact) {
 export async function submitBarberDraft(account, call) {
   const draft = readDraft();
   if (!draft || ![account?.email?.toLowerCase(), account?.phoneNumber].includes(draft.contact)) return;
+  if (draft.termsVersion !== barberTermsVersion) {
+    clearBarberDraft(draft.contact);
+    return;
+  }
   await call('saveBarberApplication', draft);
   clearBarberDraft(draft.contact);
 }

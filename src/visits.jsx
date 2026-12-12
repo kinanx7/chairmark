@@ -4,7 +4,7 @@ import { callableMessage, formatDate, isUnavailableChairLink } from './model';
 import { Button, Feedback, Modal } from './ui';
 import { useI18n } from './i18n';
 import { ActivityStatus, ReservationDialog, Reservations } from './reservations';
-import { DiscountOffers } from './discounts';
+import { DiscountOffers, DiscountRate } from './discounts';
 
 const ChairScanner = lazy(() => import('./scanner').then((module) => ({ default: module.ChairScanner })));
 const chairPaused = 'Check-ins are paused at this chair.';
@@ -363,7 +363,7 @@ export function Manager({ data, call, refresh, notify, showQr, showDiscounts }) 
   }
 
   return <>
-    <DiscountOffers offers={data.discounts} enabled={showDiscounts && !rewardChair} call={call} refresh={refresh} />
+    <DiscountOffers offers={data.discounts} monthlyPrice={data.monthlyPriceHalalas} enabled={showDiscounts && !rewardChair} call={call} refresh={refresh} />
     <div className="page-heading"><div><h1>{t('Visit requests')}</h1><p>{t('Confirm check-ins and free haircuts for your assigned chairs.')}</p></div>
       <Button variant="secondary" onClick={refreshQueue} disabled={refreshing || Boolean(busy)}><RefreshCw size={16} />{t(refreshing ? 'Refreshing…' : 'Refresh')}</Button></div>
     {suspendedChairs.length > 0 && <section className="renewal-alert" role="alert" aria-labelledby="renewal-title">
@@ -376,7 +376,9 @@ export function Manager({ data, call, refresh, notify, showQr, showDiscounts }) 
     </section>}
     {!chair ? <p className="panel empty-state">{t('No chairs are assigned to this account.')}</p> : <>
       <div className="panel checkin-panel manager-chair"><span className="metric-icon"><Armchair size={24} /></span>
-        <div className="checkin-copy"><h2><bdi>{chair.barberName}</bdi></h2><p className="muted"><bdi>{chair.name}</bdi></p></div>
+        <div className="checkin-copy"><h2><bdi>{chair.barberName}</bdi></h2><p className="muted"><bdi>{chair.name}</bdi></p>
+          <DiscountRate monthlyPrice={data.monthlyPriceHalalas} percent={chair.subscriptionDiscount?.percent} />
+        </div>
         {chair.suspended && <span className="status-pill red"><i />{t('Suspended')}</span>}
         {!chair.suspended && chair.trialUntil > Date.now() && <span className="status-pill green"><i />{t('Trial ends {date}', { date: formatDate(chair.trialUntil, locale) })}</span>}
         {data.chairs.length > 1 && <label className="chair-select">{t('Assigned chair')}<select value={chair.id} onChange={(event) => { setSelectedId(event.target.value); setError(''); }}>
