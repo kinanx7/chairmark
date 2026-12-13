@@ -1,5 +1,5 @@
 import React, { Fragment, useEffect, useRef, useState } from 'react';
-import { Armchair, BadgePercent, CalendarDays, Camera, Check, ChevronDown, ChevronRight, CirclePause, ClipboardCheck, ClipboardPaste, Copy, Download, ExternalLink, Gift, Pencil, Plus, Printer, QrCode, Scissors, Search, Store, Trash2, UserRound } from 'lucide-react';
+import { Armchair, BadgePercent, CalendarDays, Camera, Check, ChevronDown, ChevronRight, CirclePause, ClipboardCheck, ClipboardList, ClipboardPaste, Clock3, Copy, Download, ExternalLink, Flag, Gift, Pencil, Plus, Printer, QrCode, Scissors, Search, Store, Trash2, UserRound } from 'lucide-react';
 import { subscriptionCycleDays } from '../functions/subscription';
 import { maxImportedShops, maxShopAddressLength, parseShopImport } from '../functions/shop-import';
 import { DiscountEditor, DiscountRate } from './discounts';
@@ -23,22 +23,25 @@ function barberStatus(chairs, now) {
   return chairs.every((chair) => chair.managerPhone || chair.managerEmail) ? statuses.active : statuses.partial;
 }
 
-function Metric({ icon: Icon, label, value, detail }) {
+function OverviewMetric({ icon: Icon, label, value, detail, attention = false }) {
   const { t, number } = useI18n();
-  return <article className="metric"><span className="metric-icon"><Icon size={21} /></span><div>
-    <p>{t(label)}</p><strong>{number(value)}</strong><small>{detail}</small>
-  </div></article>;
+  return <div className={`overview-metric${attention ? ' needs-attention' : ''}`}>
+    <dt><span className="overview-metric-icon"><Icon size={18} aria-hidden="true" /></span>{t(label)}</dt>
+    <dd><strong>{number(value)}</strong>{detail && <small>{detail}</small>}</dd>
+  </div>;
 }
 
 function LoyaltyCard({ threshold, onEdit }) {
   const { t, number } = useI18n();
-  return <aside className="loyalty-card" aria-label={t('Loyalty program')}>
-    <span className="metric-icon"><Gift size={21} /></span>
-    <h2>{t('Default reward target')}</h2>
+  return <section className="loyalty-card" aria-labelledby="overview-loyalty">
+    <div className="loyalty-card-heading">
+      <span className="metric-icon"><Gift size={19} aria-hidden="true" /></span>
+      <h2 id="overview-loyalty">{t('Default reward target')}</h2>
+    </div>
     <p>{t('New chairs start with this target. Set a different target on any chair.')}</p>
     <div className="loyalty-preview"><strong>{number(threshold)}</strong><span>{t('visits per reward')}</span></div>
-    <Button variant="secondary" onClick={onEdit}><Pencil size={15} />{t('Edit reward rule')}</Button>
-  </aside>;
+    <Button variant="secondary" onClick={onEdit}><Pencil size={15} aria-hidden="true" />{t('Edit reward rule')}</Button>
+  </section>;
 }
 
 function ChairRow({ shop, chair, now, monthlyPrice, open, call, refresh, notify }) {
@@ -126,7 +129,7 @@ function Directory({ barbers, threshold, monthlyPrice, open, full, call, refresh
       <div><h2 id="directory-heading">{t(full ? 'Barber directory' : 'Barbers & chairs')}</h2><p>{t('Manage your locations, chairs, and managers.')}</p></div>
       <div className="directory-actions">
         <label className="search"><Search size={17} /><input type="search" aria-label={t('Search barbers')} placeholder={t('Search barbers')} value={query} onChange={(event) => setQuery(event.target.value)} /></label>
-        <Button onClick={() => open({ type: 'barber' })}><Plus size={18} />{t('Add barber')}</Button>
+        {full && <Button onClick={() => open({ type: 'barber' })}><Plus size={18} aria-hidden="true" />{t('Add barber')}</Button>}
       </div>
     </div>
     <div className="directory-scroll">
@@ -166,7 +169,10 @@ function Directory({ barbers, threshold, monthlyPrice, open, full, call, refresh
               </td></tr>}
             </Fragment>;
           })}
-          {!filtered.length && <tr><td colSpan={4} className="empty-state">{t(query ? 'No barbers match your search.' : 'Add your first barber to get started.')}</td></tr>}
+          {!filtered.length && <tr className="directory-empty"><td colSpan={4} className="empty-state">
+            <span className="shop-icon">{query.trim() ? <Search size={18} aria-hidden="true" /> : <Store size={18} aria-hidden="true" />}</span>
+            {t(query.trim() ? 'No barbers match your search.' : 'Add your first barber to get started.')}
+          </td></tr>}
         </tbody>
       </table>
     </div>
@@ -206,8 +212,6 @@ function LoyaltySettings({ data, call, refresh, notify }) {
 
 export function Owner({ data, screen, setScreen, open, call, refresh, notify }) {
   const { t, number } = useI18n();
-  const chairCount = data.barbers.reduce((total, barber) => total + barber.chairs.length, 0);
-  const assigned = data.barbers.reduce((total, barber) => total + barber.chairs.filter((chair) => chair.managerPhone || chair.managerEmail).length, 0);
   if (screen === 'loyalty') return <>
     <div className="page-heading"><div><h1>{t('Loyalty settings')}</h1><p>{t('Set the reward target used when you add a chair.')}</p></div></div>
     <LoyaltySettings data={data} call={call} refresh={refresh} notify={notify} />
@@ -218,25 +222,41 @@ export function Owner({ data, screen, setScreen, open, call, refresh, notify }) 
     </div>
     <Directory barbers={data.barbers} threshold={data.threshold} monthlyPrice={data.monthlyPriceHalalas} open={open} full call={call} refresh={refresh} notify={notify} />
   </>;
-  return <>
-    <div className="page-heading overview-heading"><div><h1>{t('Good to see you, {name}.', { name: data.name })}</h1><p>{t('Here’s what’s happening across your barber network.')}</p></div></div>
-    <section className="hero" aria-label={t('Your barber network')}>
-      <div className="hero-content">
-        <h2>{t('Your barber network')}</h2>
-        <p>{t('Manage chairs, review activity, and keep customers coming back.')}</p>
-        <Button variant="hero-button" onClick={() => setScreen('barbers')}><Store size={17} />{t('Manage barbers')}</Button>
+  const chairs = data.barbers.flatMap((barber) => barber.chairs);
+  const assigned = chairs.filter((chair) => chair.managerPhone || chair.managerEmail).length;
+
+  return <div className="owner-overview">
+    <div className="overview-heading">
+      <h1>{t('Good to see you, {name}.', { name: data.name })}</h1>
+      <div className="overview-actions">
+        <Button variant="secondary" onClick={() => setScreen('barbers')}><Store size={17} aria-hidden="true" />{t('Manage barbers')}</Button>
+        <Button onClick={() => open({ type: 'barber' })}><Plus size={18} aria-hidden="true" />{t('Add barber')}</Button>
       </div>
-    </section>
-    <div className="metrics" aria-label={t('Network activity')}>
-      <Metric icon={Store} label="Barbers" value={data.barbers.length} detail={t('In your network')} />
-      <Metric icon={Armchair} label="Chairs" value={chairCount} detail={t(assigned === 1 ? '{count} with a manager' : '{count} with managers', { count: number(assigned) })} />
-      <Metric icon={ClipboardCheck} label="Confirmed visits" value={data.approved} detail={t(data.pending === 1 ? '{count} request awaiting approval' : '{count} requests awaiting approval', { count: number(data.pending) })} />
     </div>
-    <div className="overview-grid"><Directory barbers={data.barbers} threshold={data.threshold} monthlyPrice={data.monthlyPriceHalalas}
-      open={open} call={call} refresh={refresh} notify={notify} />
-      <LoyaltyCard threshold={data.threshold} onEdit={() => setScreen('loyalty')} />
+    <dl className="overview-metrics" aria-label={t('Network activity')}>
+      <OverviewMetric icon={Store} label="Barbers" value={data.barbers.length} />
+      <OverviewMetric icon={Armchair} label="Chairs" value={chairs.length}
+        detail={chairs.length ? t(assigned === 1 ? '{count} with a manager' : '{count} with managers', { count: number(assigned) }) : undefined} />
+      <OverviewMetric icon={ClipboardCheck} label="Confirmed visits" value={data.approved} />
+      <OverviewMetric icon={Clock3} label="Requests awaiting approval" value={data.pending} attention={data.pending > 0} />
+    </dl>
+    <div className="overview-grid">
+      <Directory barbers={data.barbers} threshold={data.threshold} monthlyPrice={data.monthlyPriceHalalas}
+        open={open} call={call} refresh={refresh} notify={notify} />
+      <div className="overview-side">
+        <LoyaltyCard threshold={data.threshold} onEdit={() => setScreen('loyalty')} />
+        <section className="panel overview-activity" aria-labelledby="overview-activity">
+          <h2 id="overview-activity">{t('Visit activity')}</h2>
+          <button type="button" onClick={() => setScreen('log')}>
+            <ClipboardList size={18} aria-hidden="true" /><span>{t('Log')}</span><ChevronRight className="overview-arrow" size={17} aria-hidden="true" />
+          </button>
+          <button type="button" onClick={() => setScreen('reports')}>
+            <Flag size={18} aria-hidden="true" /><span>{t('Reports')}</span><ChevronRight className="overview-arrow" size={17} aria-hidden="true" />
+          </button>
+        </section>
+      </div>
     </div>
-  </>;
+  </div>;
 }
 
 function qrLink(code, site) {

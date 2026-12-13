@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CalendarDays, Eye, EyeOff, Search, Star, Store, Trash2 } from 'lucide-react';
+import { CalendarDays, Eye, EyeOff, ListOrdered, MapPin, Search, Star, Store, Trash2 } from 'lucide-react';
 import { useI18n } from './i18n';
 import { callableMessage } from './model';
 import { ReservationDialog } from './reservations';
@@ -14,19 +14,26 @@ function ratingsError(cause) {
   return callableMessage(cause);
 }
 
-function ShopStars({ average, count }) {
+function ShopStars({ average, count, prominent = false }) {
   const { t, locale, number } = useI18n();
   const score = average == null ? null : new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(average);
-  return <div className="shop-rating">
-    <span className="shop-stars" aria-hidden="true">
-      <span>{stars.map((i) => <Star key={i} size={17} />)}</span>
-      <span className="shop-stars-filled" style={{ clipPath: `inset(0 ${100 - 20 * (average ?? 0)}% 0 0)` }}>
-        {stars.map((i) => <Star key={i} size={17} fill="currentColor" />)}
+  const rated = count > 0 && score != null;
+  const ratingText = rated ? t('{score} out of 5', { score }) : '';
+  return <div className={`shop-rating${prominent ? ' shop-rating-highlight' : ''}${rated ? ' rated' : ''}`}>
+    {prominent && rated && <>
+      <span className="shop-rating-score" aria-hidden="true"><bdi>{score}</bdi><small> / {number(5)}</small></span>
+      <span className="sr-only">{ratingText}</span>
+    </>}
+    <div className="shop-rating-lines">
+      <span className="shop-stars" aria-hidden="true">
+        <span>{stars.map((i) => <Star key={i} size={prominent ? 18 : 15} />)}</span>
+        {rated && <span className="shop-stars-filled" style={{ clipPath: `inset(0 ${100 - 20 * average}% 0 0)` }}>
+          {stars.map((i) => <Star key={i} size={prominent ? 18 : 15} fill="currentColor" />)}
+        </span>}
       </span>
-    </span>
-    {count > 0 ? <><strong>{t('{score} out of 5', { score })}</strong>
-      <small>{t(count === 1 ? '{count} rating' : '{count} ratings', { count: number(count) })}</small>
-    </> : <small>{t('No ratings yet')}</small>}
+      {rated && !prominent && <strong>{ratingText}</strong>}
+      <small>{rated ? t(count === 1 ? '{count} rating' : '{count} ratings', { count: number(count) }) : t('No ratings yet')}</small>
+    </div>
   </div>;
 }
 
@@ -57,7 +64,11 @@ export function ShopRatings({ call, refresh, notify, canBook, owner, chairDetail
     setMore(true);
     try {
       const result = await call('searchBarbershops', { query, visibility, chairDetails, offset: page.next });
-      setPage((current) => current === page ? { ...result, query, visibility, shops: [...page.shops, ...result.shops] } : current);
+      setPage((current) => {
+        if (current !== page) return current;
+        const seen = new Set(page.shops.map((shop) => shop.id));
+        return { ...result, query, visibility, shops: [...page.shops, ...result.shops.filter((shop) => !seen.has(shop.id))] };
+      });
       setError('');
     } catch (cause) { setError(ratingsError(cause)); }
     finally { setMore(false); }
@@ -85,6 +96,7 @@ export function ShopRatings({ call, refresh, notify, canBook, owner, chairDetail
         <input type="search" maxLength={100} dir="auto" placeholder={t('Search by shop name or area')} value={input}
           onChange={(event) => { setInput(event.target.value); setError(''); }} />
       </label>
+      <span className="rating-order"><ListOrdered size={16} aria-hidden="true" />{t('Ranked by star score and rating count')}</span>
       {owner && <div className="ratings-filter" role="group" aria-label={t('Ratings listing visibility')}>
         <Button variant="secondary" aria-pressed={visibility === 'visible'} onClick={() => setVisibility('visible')}>
           <Eye size={16} aria-hidden="true" />{t('Visible')}
@@ -99,10 +111,12 @@ export function ShopRatings({ call, refresh, notify, canBook, owner, chairDetail
       {t('Retry')}
     </Button>}
     {visible?.shops.length ? <ul className="shop-rating-grid">{visible.shops.map((shop) => <li className="panel shop-rating-card" key={shop.id}>
-      <div className="shop-rating-title"><span className="metric-icon"><Store size={20} aria-hidden="true" /></span>
-        <div><h2><bdi>{shop.name}</bdi></h2>{shop.area && <p className="muted"><bdi>{shop.area}</bdi></p>}</div>
+      <div className="shop-rating-title"><span className="metric-icon"><Store size={22} aria-hidden="true" /></span>
+        <div><h2><bdi>{shop.name}</bdi></h2>
+          {shop.area && <p className="shop-rating-location"><MapPin size={14} aria-hidden="true" /><bdi>{shop.area}</bdi></p>}
+        </div>
       </div>
-      <ShopStars average={shop.average} count={shop.count} />
+      <ShopStars average={shop.average} count={shop.count} prominent />
       {shop.chairs?.length > 0 && <details className="rating-chairs">
         <summary>{t('Chair managers and ratings')}</summary>
         <ul>{shop.chairs.map((chair) => <li key={chair.id}>
@@ -111,7 +125,7 @@ export function ShopRatings({ call, refresh, notify, canBook, owner, chairDetail
           <ShopStars average={chair.average} count={chair.count} />
         </li>)}</ul>
       </details>}
-      {canBook && <Button variant="secondary" onClick={() => setSelected(shop)}><CalendarDays size={17} aria-hidden="true" />{t('Choose barbershop')}</Button>}
+      {canBook && <Button className="shop-rating-booking" onClick={() => setSelected(shop)}><CalendarDays size={17} aria-hidden="true" />{t('Reserve a time')}</Button>}
       {owner && <div className="ratings-card-actions">
         <Button variant="secondary" disabled={saving} onClick={() => {
           setError('');

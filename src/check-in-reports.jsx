@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Flag } from 'lucide-react';
+import { Check, Flag, Trash2 } from 'lucide-react';
 import { useI18n } from './i18n';
 import { callableMessage, formatDate } from './model';
-import { Button, Feedback, Modal } from './ui';
+import { Button, ConfirmAction, Feedback, Modal } from './ui';
 
 function ReportDetails({ report, call, close, reviewed }) {
   const { t, locale, number } = useI18n();
@@ -46,6 +46,7 @@ export function CheckInReports({ call, openCount, refresh, notify }) {
   const [more, setMore] = useState(false);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState(null);
+  const [deleting, setDeleting] = useState(null);
   const selectedReport = page?.entries.find((report) => report.id === selected);
 
   useEffect(() => {
@@ -73,6 +74,15 @@ export function CheckInReports({ call, openCount, refresh, notify }) {
     refresh().catch(() => {});
   }
 
+  async function deleteReport() {
+    await call('deleteCheckInReport', { reportId: deleting.id });
+    setPage((current) => current && { ...current, entries: current.entries.filter((entry) => entry.id !== deleting.id) });
+    setDeleting(null);
+    setVersion((current) => current + 1);
+    notify('Report deleted.');
+    refresh().catch(() => {});
+  }
+
   return <>
     <div className="page-heading"><div><h1>{t('Reports')}</h1><p>{t('Review customers with accepted check-ins on three consecutive days with the same chair manager.')}</p></div>
       <Button variant="secondary" onClick={() => setVersion((current) => current + 1)}>{t('Refresh')}</Button>
@@ -89,6 +99,7 @@ export function CheckInReports({ call, openCount, refresh, notify }) {
           <div className="log-entry-actions">
             <span className={`status-pill ${report.reviewedAt ? 'green' : 'amber'}`}><i />{t(report.reviewedAt ? 'Reviewed' : 'Needs review')}</span>
             <Button variant="secondary" onClick={() => setSelected(report.id)}>{t('View report')}</Button>
+            <Button variant="danger-quiet" onClick={() => setDeleting(report)}><Trash2 size={16} aria-hidden="true" />{t('Delete report')}</Button>
           </div>
         </li>)}
       </ul> : !error && <p className="empty-state" role="status">{t(page ? 'No check-in reports yet.' : 'Loading reports…')}</p>}
@@ -97,5 +108,9 @@ export function CheckInReports({ call, openCount, refresh, notify }) {
       </Button></div>}
     </section>
     {selectedReport && <ReportDetails report={selectedReport} call={call} close={() => setSelected(null)} reviewed={reviewed} />}
+    {deleting && <ConfirmAction title="Delete report" action="Delete report" message="Permanently delete this check-in report?"
+      close={() => setDeleting(null)} confirm={deleteReport}>
+      <p><strong><bdi>{deleting.customerName || t('Deleted account')}</bdi></strong> · <bdi>{deleting.managerName || t('Deleted account')}</bdi></p>
+    </ConfirmAction>}
   </>;
 }

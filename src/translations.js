@@ -1,4 +1,8 @@
 export const translations = {
+  'Delete report': ['حذف البلاغ', 'রিপোর্ট মুছুন'],
+  'Permanently delete this check-in report?': ['هل تريد حذف بلاغ الزيارة هذا نهائيًا؟', 'এই চেক-ইন রিপোর্টটি স্থায়ীভাবে মুছবেন?'],
+  'Report deleted.': ['تم حذف البلاغ.', 'রিপোর্ট মুছে ফেলা হয়েছে।'],
+  'Ranked by star score and rating count': ['الترتيب حسب تقييم النجوم وعدد التقييمات', 'স্টার স্কোর ও রেটিংয়ের সংখ্যা অনুযায়ী সাজানো'],
   'More': ['المزيد', 'আরও'],
   'Visits': ['الزيارات', 'ভিজিট'],
   'Ratings': ['التقييمات', 'রেটিং'],
@@ -301,6 +305,7 @@ export const translations = {
   '{count} with managers': ['كراسٍ بمدير: {count}', 'ম্যানেজার আছে {count}টিতে'],
   '{count} with a manager': ['كرسي معيّن له مدير: {count}', 'ম্যানেজার আছে {count}টিতে'],
   'Confirmed visits': ['الزيارات المؤكدة', 'নিশ্চিত ভিজিট'],
+  'Requests awaiting approval': ['طلبات بانتظار الموافقة', 'অনুমোদনের অপেক্ষায় থাকা অনুরোধ'],
   '{count} requests awaiting approval': ['طلبات بانتظار الموافقة: {count}', 'অনুমোদনের অপেক্ষায় {count}টি অনুরোধ'],
   '{count} request awaiting approval': ['طلب بانتظار الموافقة: {count}', 'অনুমোদনের অপেক্ষায় {count}টি অনুরোধ'],
   'Barber directory': ['دليل محلات الحلاقة', 'বারবারশপের তালিকা'],

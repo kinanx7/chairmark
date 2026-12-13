@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { Smartphone, X } from 'lucide-react';
+import { Download, X } from 'lucide-react';
 import { useI18n } from './i18n';
 import { Button, Modal } from './ui';
 
@@ -81,7 +81,7 @@ export function HomeScreenButton() {
   if (installed) return null;
   return <Button variant="secondary" className="home-screen-launcher" onClick={addToHomeScreen} disabled={busy}
     aria-label={t('Add to Home Screen')} title={t('Add to Home Screen')}>
-    <Smartphone size={17} aria-hidden="true" /><span>{t('Add to Home Screen')}</span>
+    <Download size={17} aria-hidden="true" /><span>{t('Add to Home Screen')}</span>
   </Button>;
 }
 

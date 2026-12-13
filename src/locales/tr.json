@@ -1,4 +1,8 @@
 {
+  "Delete report": "Raporu sil",
+  "Permanently delete this check-in report?": "Bu ziyaret raporu kalıcı olarak silinsin mi?",
+  "Report deleted.": "Rapor silindi.",
+  "Ranked by star score and rating count": "Yıldız puanına ve değerlendirme sayısına göre sıralanır",
   "More": "Daha fazla",
   "Visits": "Ziyaretler",
   "Ratings": "Puanlar",
@@ -301,6 +305,7 @@
   "{count} with managers": "{count} yöneticilerle birlikte",
   "{count} with a manager": "{count} yöneticiyle birlikte",
   "Confirmed visits": "Onaylanmış ziyaretler",
+  "Requests awaiting approval": "Onay bekleyen talepler",
   "{count} requests awaiting approval": "{count} onay bekleyen talepler",
   "{count} request awaiting approval": "{count} isteği onay bekliyor",
   "Barber directory": "Berber dizini",

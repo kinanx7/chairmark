@@ -1,4 +1,8 @@
 {
+  "Delete report": "रिपोर्ट मिटाएँ",
+  "Permanently delete this check-in report?": "इस चेक-इन रिपोर्ट को हमेशा के लिए मिटाएँ?",
+  "Report deleted.": "रिपोर्ट मिटा दी गई।",
+  "Ranked by star score and rating count": "स्टार स्कोर और रेटिंग की संख्या के आधार पर क्रम",
   "More": "और",
   "Visits": "विज़िट",
   "Ratings": "रेटिंग",
@@ -301,6 +305,7 @@
   "{count} with managers": "{count}\nएक प्रबंधक के साथ",
   "{count} with a manager": "{count}",
   "Confirmed visits": "पुष्टि की गई विज़िट",
+  "Requests awaiting approval": "अनुमोदन की प्रतीक्षा में अनुरोध",
   "{count} requests awaiting approval": "{count} अनुरोध अनुमोदन की प्रतीक्षा में हैं",
   "{count} request awaiting approval": "{count} अनुरोध अनुमोदन की प्रतीक्षा में है",
   "Barber directory": "नाई निर्देशिका",

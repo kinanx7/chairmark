@@ -394,7 +394,7 @@ async function submitVerifiedApplication(uid, entry) {
     const directory = database.directory ??= {};
     const selected = draft.shopId && directory[draft.shopId] && !database.shops?.[draft.shopId]?.deletedAt ? draft.shopId : null;
     const shopId = selected ?? findDirectoryShop(database, draft.shopName, draft.area) ?? key;
-    const shop = directory[shopId] ??= { name: draft.shopName, area: draft.area, createdAt: pendingAt, pendingListing: true };
+    const shop = directory[shopId] ??= { ...directoryListing(draft.shopName, draft.area, pendingAt), pendingListing: true };
     const pending = { ...draft, shopId, shopName: shop.name, area: shop.area ?? '', status: 'pending', pendingAt };
     if (typeof draft.receiveOffers === 'boolean') {
       const profile = (database.profiles ??= {})[uid] ??= {};
@@ -450,7 +450,7 @@ export const approveBarberRequest = callable(async (request) => {
       requiredRecord(directory[barberId], 'This barber could not be found.');
       requireActiveShop(shops[barberId] ?? {});
     }
-    directory[barberId] ??= { name: entry.shopName, area: entry.area, createdAt: now };
+    directory[barberId] ??= directoryListing(entry.shopName, entry.area, now);
     const shop = shops[barberId] ??= {};
     delete directory[barberId].pendingListing;
     const chairs = shop.chairs ??= {};
@@ -476,6 +476,10 @@ function sameBarberLabel(first, second) {
 function findDirectoryShop(database, name, area, anyArea = false) {
   return Object.entries(database.directory ?? {}).find(([key, shop]) => !database.shops?.[key]?.deletedAt &&
     sameBarberLabel(shop.name, name) && (anyArea || sameBarberLabel(shop.area ?? '', area)))?.[0];
+}
+
+function directoryListing(name, area, createdAt) {
+  return { name, area, createdAt, ratingSummary: { total: 0, count: 0 } };
 }
 
 export const saveProfile = callable(async (request) => {
@@ -527,7 +531,7 @@ export const addBarber = callable(async (request) => {
   return transactRecord(ref(), (database) => {
     const directory = database.directory ??= {};
     const barberId = findDirectoryShop(database, name, area) ?? key;
-    const shop = directory[barberId] ??= { name, area, createdAt: now };
+    const shop = directory[barberId] ??= directoryListing(name, area, now);
     delete shop.pendingListing;
     return { id: barberId };
   }, { allowEmpty: true });
@@ -557,13 +561,38 @@ export const importBarbershops = callable(async (request) => {
     for (const { key, name, area } of entries) {
       const shopId = findDirectoryShop(database, name, area, !area) ?? key;
       if (directory[shopId] && !directory[shopId].pendingListing) continue;
-      const shop = directory[shopId] ??= { name, area, createdAt: now };
+      const shop = directory[shopId] ??= directoryListing(name, area, now);
       delete shop.pendingListing;
       added++;
     }
     return { added, skipped: entries.length - added };
   }, { allowEmpty: true });
 });
+
+let ratingDirectoryBackfill;
+
+async function ratingDirectory() {
+  const listings = await read('directory') ?? {};
+  if (Object.values(listings).every((listing) => listing.ratingSummary)) return listings;
+  ratingDirectoryBackfill ??= transactRecord(ref(), (database) => {
+    for (const [barberId, listing] of Object.entries(database.directory ?? {})) {
+      if (!listing.ratingSummary) syncDirectoryRating(listing, database.shops?.[barberId]);
+    }
+    return database.directory ?? {};
+  }).finally(() => { ratingDirectoryBackfill = undefined; });
+  return ratingDirectoryBackfill;
+}
+
+function syncDirectoryRating(listing, shop) {
+  if (!listing) return;
+  listing.ratingSummary = { total: shop?.ratingSummary?.total ?? 0, count: shop?.ratingSummary?.count ?? 0 };
+  if (shop?.deletedAt) listing.deletedAt = shop.deletedAt;
+}
+
+// Use five neutral ratings as a prior so a small number of reviews cannot dominate the directory.
+function directoryRank({ total, count }) {
+  return count > 0 ? (total + 15) / (count + 5) : 0;
+}
 
 export const searchBarbershops = callable(async (request) => {
   const { query = '', offset = 0, application = false, chairDetails = false, visibility = 'visible' } = request.data ?? {};
@@ -579,19 +608,20 @@ export const searchBarbershops = callable(async (request) => {
     }
   }
   const keywords = searchText(query).split(' ').filter(Boolean);
-  const directory = Object.entries(await read('directory') ?? {}).filter(([, shop]) => {
+  const directory = Object.entries(await ratingDirectory()).filter(([, shop]) => {
     const text = searchText(`${shop.name} ${shop.area ?? ''}`);
-    return (application || (!shop.pendingListing && (shop.ratingsVisibility ?? 'visible') === visibility)) &&
+    return !shop.deletedAt && (application || (!shop.pendingListing && (shop.ratingsVisibility ?? 'visible') === visibility)) &&
       keywords.every((word) => text.includes(word));
-  }).sort(([idA, a], [idB, b]) => a.name.localeCompare(b.name) || idA.localeCompare(idB));
+  }).sort(([idA, a], [idB, b]) => {
+    const rankOrder = application ? 0 : directoryRank(b.ratingSummary) - directoryRank(a.ratingSummary) ||
+      b.ratingSummary.count - a.ratingSummary.count;
+    return rankOrder || a.name.localeCompare(b.name) || idA.localeCompare(idB);
+  });
   const limit = application ? 8 : 24;
   const shops = await Promise.all(directory.slice(offset, offset + limit).map(async ([id, shop]) => {
-    const [deletedAt, summary] = await Promise.all([
-      read(`${shopPath(id)}/deletedAt`), application ? null : read(`${shopPath(id)}/ratingSummary`),
-    ]);
-    if (deletedAt) return null;
     const entry = { id, name: shop.name, area: shop.area ?? '' };
     if (application) return entry;
+    const summary = shop.ratingSummary;
     if (!chairDetails) return { ...entry, ...ratingView(summary) };
     const [chairs, savedSummaries] = await Promise.all([
       read(`${shopPath(id)}/chairs`), read(`${shopPath(id)}/chairRatingSummaries`),
@@ -601,7 +631,7 @@ export const searchBarbershops = callable(async (request) => {
       .filter(([, chair]) => !chair.deletedAt)
       .map(([chairId, chair]) => ({ id: chairId, name: chair.name, managerName: chair.managerName ?? '', ...ratingView(summaries[chairId]) })) };
   }));
-  return { shops: shops.filter(Boolean), next: offset + limit < directory.length ? offset + limit : null };
+  return { shops, next: offset + limit < directory.length ? offset + limit : null };
 });
 
 export const setBarbershopRatingVisibility = callable(async (request) => {
@@ -835,15 +865,17 @@ export const deleteChair = callable(async (request) => {
 export const deleteBarber = callable(async (request) => {
   requiredOwner(request);
   const barberId = id(request.data?.barberId);
-  requiredRecord(await read(`directory/${barberId}`), 'This barber could not be found.');
   const deletedAt = Date.now();
-  return transactShop(barberId, (state) => {
+  return transactRecord(ref(), (database) => {
+    const listing = requiredRecord(database.directory?.[barberId], 'This barber could not be found.');
+    const state = (database.shops ??= {})[barberId] ??= {};
     if (!state.deletedAt) {
       state.deletedAt = deletedAt;
       declineDeletedRequests(state, deletedAt);
     }
+    syncDirectoryRating(listing, state);
     return { ok: true };
-  }, { allowEmpty: true });
+  });
 });
 
 async function resolveChair(code) {
@@ -976,6 +1008,7 @@ export const reviewVisit = callable(async (request) => {
       }
     }
     finishVisit(state, visitId, visit, status, reviewedAt);
+    if (status === 'approved') syncDirectoryRating(database.directory?.[barberId], state);
     return { status };
   }
   if (status === 'declined') return transactShop(barberId, (state) => review(state));
@@ -1044,6 +1077,13 @@ export const reviewCheckInReport = callable(async (request) => {
     report.reviewedAt ??= now;
     return { reviewedAt: report.reviewedAt };
   });
+});
+
+export const deleteCheckInReport = callable(async (request) => {
+  requiredOwner(request);
+  const reportId = id(request.data?.reportId);
+  await ref(`checkInStreakReports/${reportId}`).remove();
+  return { ok: true };
 });
 
 function ratingDeviceKey(barberId, deviceId) {
@@ -1141,7 +1181,10 @@ export const rateBarbershop = callable(async (request) => {
     const devices = shop.ratingDevices ??= {};
     if (ratings[uid]?.score || devices[deviceKey]) return { rated: false };
     const pending = visit.status === 'pending';
-    if (!pending) addPublishedRating(shop, pointer.chairId, score);
+    if (!pending) {
+      addPublishedRating(shop, pointer.chairId, score);
+      syncDirectoryRating(database.directory[barberId], shop);
+    }
     ratings[uid] = { score, ratedAt, chairId: pointer.chairId, ...(pending && { pendingVisitId: visitId, deviceKey }) };
     devices[deviceKey] = true;
     return { rated: true, pending };
@@ -1898,7 +1941,7 @@ function eraseCustomerData(database, uid, now) {
     delete complaint.managerName;
     delete complaint.managerTimeline;
   }
-  for (const shop of Object.values(database.shops ?? {})) {
+  for (const [barberId, shop] of Object.entries(database.shops ?? {})) {
     if (shop.cards) delete shop.cards[uid];
     if (shop.chairCards) delete shop.chairCards[uid];
     for (const customers of Object.values(shop.chairCheckIns ?? {})) delete customers[uid];
@@ -1917,6 +1960,7 @@ function eraseCustomerData(database, uid, now) {
     else if (rating?.score && shop.ratingSummary) {
       shop.ratingSummary.total -= rating.score;
       shop.ratingSummary.count--;
+      syncDirectoryRating(database.directory?.[barberId], shop);
       const chair = shop.chairRatingSummaries?.[rating.chairId];
       if (chair) {
         chair.total -= rating.score;
